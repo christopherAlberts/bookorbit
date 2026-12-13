@@ -404,6 +404,10 @@
           "lockStatus": {
             "label": "Status de bloqueio",
             "hint": "Ícone de bloqueio de metadados no canto superior direito - laranja quando bloqueado, verde quando desbloqueado"
+          },
+          "storyGuide": {
+            "label": "Guia da história",
+            "hint": "Ícone da Galáxia no canto inferior esquerdo dos livros com um guia de história pronto nos aplicativos"
           }
         },
         "formatBadgeStyle": {
@@ -543,6 +547,14 @@
           "label": "Mostrar solicitações de livros",
           "hint": "Mostrar páginas, avisos e configurações desta conta. Requisições existentes continuam sendo executadas quando ocultas.",
           "saveFailed": "Não foi possível atualizar a visibilidade de solicitações de livros"
+        },
+        "ratings": {
+          "title": "Avaliações",
+          "cawpile": {
+            "label": "Classificar com CAWPILE",
+            "hint": "Marque um livro em sete contas de 10 e deixe o BookOrbit definir as estrelas",
+            "saveFailed": "Não foi possível atualizar a configuração CAWPILE"
+          }
         }
       },
       "icons": {
@@ -3806,6 +3818,7 @@
         "tokenYear": "Ano de publicação",
         "tokenSeries": "Nome da série",
         "tokenSeriesIndex": "Índice da série (zero-padded)",
+        "tokenVolume": "Volume do capítulo ou da edição (zeros à esquerda)",
         "tokenPublisher": "Editora",
         "tokenIsbn": "ISBN-13",
         "tokenLanguage": "Idioma",
@@ -4691,6 +4704,7 @@
           "testSaveFirst": "Salve suas alterações antes de testar",
           "testOk": "Conectado a {name}",
           "account": {
+            "hint": "Como a fonte descreve esta conta. Leia quando esta página abrir.",
             "refresh": "Ler a conta novamente",
             "loading": "Lendo a conta...",
             "failed": "A fonte não descreveu a conta: {error}",
@@ -6182,6 +6196,7 @@
     "import": {
       "title": "Importar destaques",
       "reviewTitle": "Revisar importação",
+      "description": "De um BookOrbit exportado, ou de qualquer arquivo no mesmo layout",
       "drop": "Solte um arquivo aqui, ou clique para escolher",
       "chooseFile": "Escolha um arquivo",
       "fileTypes": "CSV ou JSON",
@@ -6192,7 +6207,10 @@
       "reading": "Lendo o arquivo",
       "checking": "{total, plural, one {Procurando por # livro} other {Procurando por # livros}}",
       "checkedOf": "{done} de {total}",
+      "fileTotals": "{highlights, plural, one {# destaque} other {# destaques}} em {books, plural, one {# livro} other {# livros}}",
+      "skippedRows": "{count, plural, one {# linha estava sem livro ou texto} other {# linhas estavam sem livro ou texto}}",
       "alreadyHere": "{count} já existe",
+      "restore": "{count, plural, one {Trazer de volta # destaque excluído} other {Trazer de volta # destaques excluídos}}",
       "show": "Mostrar",
       "filters": {
         "all": "Tudo",
@@ -6212,6 +6230,7 @@
       },
       "status": {
         "need": "Precisa de um livro",
+        "fewFound": "Poucos encontrados",
         "noPlaces": "Sem lugares",
         "ready": "Pronto",
         "none": "Nada de novo",
@@ -6224,28 +6243,44 @@
       "noFile": "O livro não tem arquivo",
       "unreadable": "Não é possível ler o arquivo",
       "pickBook": "Escolha um livro",
+      "possibleBooks": "{count, plural, one {# possível livro} other {# possíveis livros}}",
       "notImporting": "Não importando",
       "pickFor": "Escolha um livro para {title}",
       "changeBook": "{book}, para {title}. Alterar o livro",
       "detail": {
-        "noMatch": "{count, plural, one {# destaque, não coincide} other {# destaques, não coincidem}}"
+        "noMatch": "{count, plural, one {# destaque, não coincide} other {# destaques, não coincidem}}",
+        "possible": "{count, plural, one {# destaque} other {# detaques}}, {books, plural, one {# possível livro} other {# livros possíveis}}",
+        "allHere": "{count, plural, one {Já está aqui} other {Todos # já estão aqui}}",
+        "noPlaces": "{count, plural, one {# destaque, no coincide} other {# destaques, não coincidem}}",
+        "allFound": "{count, plural, one {# destaque, foi encontrado} other {# destaques, foram encontrados}}",
+        "someFound": "{count, plural, one {# destaque} other {# destaques}} {found} encontrado"
       },
       "picker": {
         "search": "Buscar na biblioteca",
+        "several": "{count, plural, one {Corresponde ao título e autor} other {# livros correspondem ao título e autor}}",
         "closest": "Mais perto da biblioteca",
         "results": "Resultados da pesquisa",
         "empty": "Nenhum livro encontrado.",
         "failed": "A pesquisa não funcionou. Tente novamente.",
         "byline": "{author}, {year}",
-        "found": "{found} de {total} encontrados"
+        "found": "{found} de {total} encontrados",
+        "skip": "{count, plural, one {Não importe este destaque} other {Não importe esses # destaques}}"
       },
+      "summary": "{highlights, plural, one {# destaque} other {# destaques}} de {books, plural, one {# livro} other {# livros}}.",
+      "withoutPlace": "{count, plural, one {# não tem posição no livro.} other {# não têm posição no livro.}}",
+      "leftOut": "{count, plural, one {# livro sem correspondência será deixado de fora.} other {# livros sem correspondência serão deixados de fora.}}",
+      "submit": "{count, plural, one {Importar # destaque} other {Importar # destaques}}",
       "nothing": "Nada para importar",
       "noRows": "Nenhum livro aqui.",
       "tooLarge": "O arquivo é maior que o {size}.",
       "readFailed": "O arquivo não pôde ser lido. Tente novamente.",
       "running": "Importando destaques",
       "runningOf": "{done} de {total} livros",
-      "reviewThem": "Revisar"
+      "done": "{count, plural, =0 {Nada de novo para importar} one {Importado # destaque} other {Importado # destaques}}",
+      "doneBooks": "{count, plural, one {A partir de # livro.} other {A partir de # livros.}}",
+      "reviewThem": "Revisar",
+      "stopped": "{count, plural, =0 {A importação não iniciou} one {A importação parou depois de # destaque} other {A importação parou depois que # destaques}}",
+      "stoppedHint": "Importe o mesmo arquivo novamente para adicionar o resto. Nada é adicionado duas vezes."
     }
   },
   "apiKeys": {
@@ -6592,6 +6627,8 @@
       "BookBulkSetMetadataLock": "Definir bloqueios de metadados",
       "BookBulkEditMetadata": "Editar metadados do livro",
       "BookBulkMoveLibrary": "Mover livros para outra biblioteca",
+      "BookBulkReadAloud": "Fila de leituras em voz alta para livros selecionados",
+      "BookBulkStoryGuide": "Fila de guias de histórias para livros selecionados",
       "BookMerge": "Mesclar livros",
       "BookLink": "Livros vinculados",
       "BookUnlink": "Desvincular o livro",
@@ -6615,6 +6652,7 @@
       "LibraryDockFolderRemove": "Remover pasta de docas da biblioteca",
       "AiJobBuild": "Iniciar construção IA",
       "AiJobUpdate": "Atualizar compilação IA",
+      "AiJobRebuild": "Reconstruir saída da IA",
       "AiJobRetry": "Tente construir IA novamente",
       "AiJobCancel": "Cancelar construção IA",
       "AiJobPause": "Pausar compilação IA",
@@ -6622,6 +6660,7 @@
       "AiJobOutputDelete": "Excluir saída IA",
       "StoryGuideExport": "Exportar guia de história",
       "StoryGuideImport": "Importar guia de história",
+      "StoryGuideRestore": "Restaurar guia da história",
       "BookRequestCreate": "Criar pedido de livro",
       "BookRequestApprove": "Aprovar pedido de livro",
       "BookRequestReject": "Rejeitar pedido do livro",
@@ -7221,6 +7260,7 @@
         "submit": "Consultar",
         "unrecognised": "Cole um link do autor no Goodreads ou Audible, um ID dos Goodreads ou um ASIN.",
         "notFound": "Nenhum autor tem esse ID.",
+        "providerUnavailable": "O provedor de metadados não pode recuperar o perfil deste autor. Tente novamente daqui a pouco.",
         "failed": "A pesquisa falhou. Tente novamente dentro de instantes."
       },
       "results": {
@@ -7282,7 +7322,9 @@
     },
     "card": {
       "missing": "Ausente",
+      "selectBook": "Selecionar {title}",
       "moreActions": "Mais ações para {title}",
+      "storyGuide": "Guia da história pronto nos aplicativos",
       "dock": {
         "continue": "Avançar",
         "resume": "Retomar",
@@ -7345,6 +7387,80 @@
       "buildStoryGuide": "Construa Guia de histórias…",
       "createReadAloud": "Criar leitura em voz alta..."
     },
+    "generation": {
+      "readAloudTitle": "Criar leitura em voz alta",
+      "storyGuideTitle": "Crie guias de histórias",
+      "queueReadAloud": "Lista de leituras em voz alta",
+      "queueStoryGuide": "Guias da história na fila",
+      "resultsTitle": "Resultados em lote",
+      "resultsDescription": "Veja quais livros foram colocados em fila para geração.",
+      "selected": "{count, plural, one {# livro selecionado} other {# livros selecionados}}",
+      "max": "{count, plural, one {Selecione no máximo # livro por lote.} other {Selecione no máximo # livros por lote.}}",
+      "useBookLanguage": "Use os idiomas de cada livro",
+      "languageOverride": "Use {language} para cada livro deste lote, incluindo livros com um idioma diferente em seus metadados.",
+      "fallback": "Use {language} quando um livro não tiver idioma.",
+      "noFallback": "Livros sem uma língua precisam de uma escolha de idioma.",
+      "wordHighlighting": "Palavra (experimental)",
+      "readAloudDetails": "Cada livro precisa de um EPUB simples e de faixas de áudio. As faixas são usadas na ordem do livro. Livros que exigem escolha de fonte ou de idioma, ou que já têm leitura em voz alta ou uma tarefa em andamento, são ignorados.",
+      "storyGuideDetails": "Formatos de ebook elegíveis são {formats}. O provedor AI configurado recebe o texto completo de livros elegíveis. Guias e compilações ativas existentes são ignoradas.",
+      "previewSkipped": "{count, plural, one {# livro deve ser ignorado.} other {# livros devem ser ignorados.}}",
+      "previewReason": "{count, plural, one {# livro} other {# livros}} · {reason}",
+      "estimatedCost": "Total estimado {cost}",
+      "estimateOnQueue": "O servidor prepara as estimativas em segundo plano e aplica seu orçamento antes de as compilações começarem.",
+      "processed": "({done} de {total} verificado)",
+      "totals": "{queued} na fila, {skipped} ignorado, {failed} falhou",
+      "bookId": "Livro #{id}",
+      "loadingResult": "Carregando resultados do lote…",
+      "submitting": "Enviando…",
+      "checkingReadAloud": "Verificando disponibilidade em voz alta…",
+      "readAloudUnavailable": "A criação da leitura em voz alta não está disponível para este livro.",
+      "singleReadAloudQueued": "Leitura em voz alta em fila.",
+      "saveHighlighting": "Salvar destaque como padrão",
+      "highlightingDefault": "Destaque salvo como padrão",
+      "saveHighlightingFailed": "O padrão de destaque não pôde ser salvo.",
+      "status": {
+        "queued": "Aguardando verificação de livros",
+        "running": "Verificação de livros e filas",
+        "completed": "Lote terminado",
+        "failed": "Lote interrompido em um erro",
+        "interrupted": "Lote interrompido. Continue em Tarefas.",
+        "cancelled": "Lote cancelado"
+      },
+      "errors": {
+        "queue": "Não foi possível confirmar que o lote está na fila. Verifique as tarefas antes de tentar novamente.",
+        "limit": "Muitas ações em massa estão aguardando ou em execução. Tente novamente após uma finalizar.",
+        "refresh": "Não foi possível carregar os resultados do lote.",
+        "access": "Esta conta não pode entrar neste lote. Verifique seu acesso e tente novamente.",
+        "missing": "Um ou mais livros selecionados estão indisponíveis. Atualize a grade e selecione-os novamente.",
+        "invalid": "Os livros ou configurações de geração selecionadas são inválidos. Revise a seleção e tente novamente."
+      },
+      "reasons": {
+        "already-read-along": "Já possui uma leitura em voz alta.",
+        "no_audiobook": "Não há faixas de áudio neste livro.",
+        "single_file_library": "Esta biblioteca permite apenas um arquivo por livro.",
+        "worker_not_configured": "Um worker para leitura voz alta não foi configurado.",
+        "no-read-aloud-sources": "Precisa de um EPUB simples e um audioobook.",
+        "read-aloud-input-changed": "As configurações do livro foram alteradas enquanto a biblioteca estava sendo verificada.",
+        "job-or-read-along-exists": "Uma leitura em voz alta ou tarefa já existe.",
+        "job_active": "Um trabalho já está em andamento.",
+        "choose-epub": "Escolha qual EPUB utilizar a partir do menu do livro.",
+        "choose-language": "Escolha um idioma no menu de livros.",
+        "unsupported_language": "O modelo de fala não suporta este idioma.",
+        "library_read_only": "A biblioteca é somente leitura.",
+        "already-guide": "Já possui um guia de histórias.",
+        "no-story-text": "Nenhum arquivo ebook suportado.",
+        "same-story-text": "Outro livro selecionado tem o mesmo texto.",
+        "guide-offer": "Um guia existente está sendo comparado ou disponível para revisão.",
+        "language": "Os guias de histórias não suportam o idioma deste livro.",
+        "too-short": "O texto do livro é muito curto.",
+        "too-long": "O livro excede o limite de palavras do guia de história.",
+        "too-large": "O ebook é grande demais para ler para um guia de histórias.",
+        "unreadable": "O texto do ebook não pôde ser lido.",
+        "off": "Construção de guias de histórias está desabilitada.",
+        "unavailable-book": "O livro está indisponível.",
+        "error": "Não foi possível enfileirar um trabalho para este livro."
+      }
+    },
     "storyGuideBuild": {
       "cannotTitle": "Não é possível construir um guia de história",
       "alreadyBuilding": "Este livro já tem um build de guias de história. A página dele mostra como está indo.",
@@ -7352,6 +7468,8 @@
       "unavailable": "Não é possível construir um guia de histórias para este livro.",
       "openBook": "Abrir o livro",
       "queued": "Guia da história para {title}.",
+      "offerTitle": "Usar o guia de outras cópias?",
+      "offerUsed": "{title} tem um guia de histórias agora.",
       "buildInstead": "Construir um em vez"
     },
     "refreshMetadata": {
@@ -7360,6 +7478,7 @@
     },
     "coverRegeneration": {
       "failed": "Não foi possível regerar a capa",
+      "noUsableCover": "Nenhuma capa utilizável pode ser recuperada do arquivo. A capa não foi alterada.",
       "bulkInProgress": "Reextração de capas",
       "bulkFailed": "Não foi possível re-extrair as capas",
       "bulkCompleted": "Reextraído {updated} de {processed, plural, one {# capa} other {# capas}}"
@@ -7372,11 +7491,16 @@
       "requestFailed": "Não foi possível incorporar a capa do audiolivro",
       "bulkFailed": "Não foi possível incorporar capas do audiolivro",
       "bulkCompleted": "Incorpore a capa do audiobook em {embedded} de {processed, plural, one {# livro} other {# livros}}",
+      "bulkCompletedWithFailures": "Capa do audiolivro incorporada em {embedded} de {processed, plural, one {# livro} other {# livros}}, {failed} falharam",
       "results": {
         "embedded": "Capa de Audiobook incorporada na leitura em voz alta do EPUB",
         "unchanged": "A leitura em voz alta do EPUB já possui esta capa do audiolivro",
         "no_read_along_file": "Este livro não tem leitura em voz alta EPUB",
-        "no_audio_cover": "Este livro não tem uma capa de audiolivro para incorporar"
+        "no_audio_cover": "Este livro não tem uma capa de audiolivro para incorporar",
+        "write_disabled": "Esta biblioteca não escreve em disco, para ler pelos EPUBs. Ligue-a nas configurações de escrita do arquivo da biblioteca.",
+        "over_size_limit": "O EPUB leitura ao longo é maior do que o limite de tamanho desta biblioteca para escrita",
+        "unsupported": "A leitura em voz alta do EPUB não pode ser escrita em",
+        "failed": "Não foi possível incorporar a capa de audioobook: {reason}"
       }
     },
     "readStatus": {
@@ -7437,7 +7561,15 @@
         "random": "Aleatório",
         "language": "Idioma",
         "metadataScore": "Pontuação de Metadados",
-        "collectionOrder": "Ordem de adição"
+        "collectionOrder": "Ordem de adição",
+        "cawpileScore": "Pontuação CAWPILE",
+        "cawpileC": "Caracteres CAWPILE / Credibilidade",
+        "cawpileA": "Ambiente CAWPILE / Autenticidade",
+        "cawpileW": "Gravação CAWPILE",
+        "cawpileP": "Plot CAWPILE / Impacto pessoal",
+        "cawpileI": "Intriga CAWPILE",
+        "cawpileL": "Lógica CAWPILE",
+        "cawpileE": "Alegria CAWPILE"
       },
       "customFieldsGroup": "Campos personalizados",
       "customFieldFallback": "Campo personalizado",
@@ -7467,6 +7599,7 @@
       "groups": {
         "common": "Comum",
         "reading": "Lendo",
+        "cawpile": "CAWPILE",
         "details": "Detalhes do livro",
         "files": "Arquivos",
         "other": "Outro",
@@ -7540,7 +7673,8 @@
         "cover": "Capa",
         "audioCover": "Capa de Audiobook",
         "lockStatus": "Status de bloqueio",
-        "seriesStatus": "Status da Série"
+        "seriesStatus": "Status da Série",
+        "cawpileKind": "Tipo CAWPILE"
       },
       "operators": {
         "contains": "contém",
@@ -7641,6 +7775,10 @@
       "valueLabel": "Valores {field}",
       "minimumLabel": "Mínimo de {field}",
       "maximumLabel": "Mínimo de {field}",
+      "cawpileRange": {
+        "slot": "Um número natural de {min} até {max}",
+        "score": "De {min} a {max}, com uma casa decimal no máximo"
+      },
       "stars": "{count, plural, one {# estrela} other {# estrelas}}",
       "ratingEq": "Exatamente {count}",
       "ratingGte": "{count} e acima",
@@ -7680,6 +7818,7 @@
       "groups": {
         "book": "Livro",
         "reading": "Lendo",
+        "cawpile": "CAWPILE",
         "library": "Biblioteca e arquivos",
         "metadata": "Metadados",
         "custom": "Campos personalizados"
@@ -7695,6 +7834,7 @@
         "addFilter": "Adicionar filtro",
         "addGroup": "Adicionar grupo",
         "emptyTitle": "Nenhum filtro ainda",
+        "emptyBody": "Filtre estes livros por autor, gênero, status de leitura, datas e mais. Cada filtro é aplicado assim que recebe um valor.",
         "chooseValues": "Escolher valores",
         "setValue": "Definir um valor",
         "editValue": "Editar valor",
@@ -7715,6 +7855,7 @@
     "deleteDialog": {
       "title": "Excluir livro?",
       "description": "Isso excluirá permanentemente o livro e todos os seus metadados, arquivos, progresso de leitura e marcadores. Isso não pode ser desfeito.",
+      "descriptionWithReadOnly": "Isto exclui permanentemente o registro, metadados, progresso na leitura e favoritos. Arquivos de origem são excluídos somente em bibliotecas graváveis. Uma verificação pode redescobrir arquivos em uma biblioteca somente de leitura.",
       "keepsHistory": "Leituras concluídas permanecem no histórico de cada leitor, sob o título e autor do livro.",
       "linkedNotAffected": "Livros vinculados a este não são afectados.",
       "deleted": "Livro Excluído",
@@ -7738,6 +7879,8 @@
         "replace": "Substituir",
         "clear": "Limpar"
       },
+      "saved": "{count, plural, one {Atualizado os metadados de # livro} other {Atualizado os metadados de # livros}}",
+      "savedSomeLocked": "{count, plural, one {Atualizado # livro; alguns campos trancados foram ignorados} other {Atualizados # livros; alguns campos bloqueados foram ignorados}}",
       "allLocked": "Todo livro selecionado tem estes campos bloqueados, por isso nada mudou",
       "saveFailed": "Não foi possível atualizar os metadados",
       "saveError": "Algo deu errado ao salvar as alterações"
@@ -7745,8 +7888,16 @@
     "bulkActions": {
       "deleted": "{count, plural, one {Excluiu # livro} other {Excluiu # livros}}",
       "deleteFailed": "Não é possível excluir os livros",
+      "rated": "{count, plural, one {Avaliado # livro {rating}/5} other {Avaliados # livros {rating}/5}}",
+      "ratedSkipped": "{count, plural, one {Avaliado # livro {rating}/5} other {Avaliados # livros {rating}/5}} {skipped, plural, one {# livro trancado foi ignorado} other {# livros trancados foram ignorados}}",
+      "ratingCleared": "{count, plural, one {Limpada a classificação de # livro} other  {Limpada a classificação de # livros}}",
+      "ratingClearedSkipped": "{count, plural, one {Removida a classificação de # livro} other {Removida as classificações de # livros}}; {skipped, plural, one {# livro trancado foi ignorado} other {# livros trancados foram ignorados}}",
       "ratingFailed": "Não foi possível atualizar a classificação",
+      "updated": "{count, plural, one {# livro atualizado} other {# livros atualizados}}",
+      "updatedSkipped": "{count, plural, one {# livro atualizado} other {# livros atualizados}}; {skipped, plural, one {# livro bloqueado ignorado} other {# livros bloqueados ignorados}}",
       "updateFailed": "Não foi possível atualizar os livros selecionados",
+      "locked": "{count, plural, one {Bloqueou os metadados do livro #} other {Bloqueou os metadados dos # livros}}",
+      "unlocked": "{count, plural, one {Desbloqueou os metadados do livro #} other {Desbloqueou os metadados dos # livros}}",
       "lockFailed": "Não foi possível bloquear os metadados",
       "unlockFailed": "Não foi possível desbloquear os metadados"
     },
@@ -8061,7 +8212,8 @@
           "read": "Ler avaliação",
           "add": "Adicionar avaliação pessoal",
           "updated": "Atualizado em {date}",
-          "saveFailed": "Não foi possível salvar a avaliação pessoal."
+          "saveFailed": "Não foi possível salvar a avaliação pessoal.",
+          "edit": "Editar"
         },
         "editCover": "Editar capa",
         "viewCover": "Ver capa maior",
@@ -8103,6 +8255,9 @@
             "unavailable": "Problema de sincronização"
           },
           "chipAria": "Sincronização de progresso da leitura em voz alta: {status}",
+          "checking": "Verificando a sincronização…",
+          "loadFailedShort": "Falha ao verificar sincronização",
+          "loadFailed": "Não foi possível verificar a sincronização de progresso em leitura de voz alta.",
           "noneYet": "Nenhum EPUB lido em voz alta ainda. Crie um para sincronizar as posições entre o audiobook e o texto.",
           "enabledDescription": "As posições em Audiobook, leitor web, Kobo e KOReader permanecem em sincronia.",
           "disabledDescription": "Cada formato mantém a sua própria posição de leitura.",
@@ -8196,7 +8351,42 @@
         "detailsHeading": "Detalhes",
         "percentUnderOne": "<1%",
         "percentOverNinetyNine": ">99%",
-        "heroProgress": "{percent} lido"
+        "heroProgress": "{percent} lido",
+        "reading": {
+          "lastRead": "Última leitura {when}",
+          "finished": "Concluído",
+          "finishedOn": "Concluído {date}",
+          "skimmed": "Folheado",
+          "skimmedOn": "Estimado {date}",
+          "dateRange": "{start} – {end}",
+          "readBetween": "{start} – {end} · lido em {count, plural, one {# dia} other {# dias}}",
+          "startedOn": "Iniciado em {date}",
+          "startNotSet": "Data de início não definida",
+          "hoursLeft": "{hours}h",
+          "minutesLeft": "{minutes} min",
+          "bigFinished": "concluído",
+          "bigSkimmed": "folheado",
+          "bigAgain": "lendo novamente",
+          "bigLeft": "aproximadamente {time} restantes",
+          "bigRead": "lido",
+          "notStartedHint": "Preenche uma vez que você começar a ler, aqui ou nos aplicativos.",
+          "timeRead": "Tempo lido",
+          "sessions": "{count, plural, one {Sessão} other {Sessões}}",
+          "mostlyOn": "Quase em · {percent}",
+          "daysCount": "{count, plural, one {# dia} other {# dias}}",
+          "source": {
+            "bookorbit": "BookOrbit",
+            "ios": "iOS App",
+            "watchos": "Apple Watch",
+            "android": "Android App",
+            "koreader": "KOReader",
+            "kobo": "Kobo"
+          },
+          "editDates": "Editar datas de leitura",
+          "datesTitle": "Datas de leitura",
+          "startedLabel": "Iniciado",
+          "finishedLabel": "Finalizado"
+        }
       },
       "editMetadata": {
         "fieldCount": "{count, plural, =0 {nenhum campo} one {um campo} many {# campos} other {# campos}}",
@@ -8709,6 +8899,7 @@
             "language": "Idioma da natação",
             "chooseLanguage": "Escolha um idioma",
             "languageUnsupported": "{language} não é suportado pelo modelo de fala.",
+            "languageNeedsWorkerUpdate": "Atualize o worker de leitura em voz alta para gerar leituras acompanhadas em {language}.",
             "languageFromBook": "A partir dos detalhes deste livro.",
             "languageIsDefault": "Seu idioma padrão.",
             "languageSavedAsDefault": "Salvo como o seu idioma padrão.",
@@ -8721,6 +8912,7 @@
             "wordHint": "Destaca cada palavra. Leva mais tempo e cria um arquivo maior.",
             "experimental": "Experimental",
             "model": "Modelo de fala: {model}",
+            "mmsNote": "O MMS manipula idiomas sem um modelo do QuartzNet15x5. É mais lento, especialmente em um CPU, e o primeiro trabalho do MMS faz download até 1,2 GB.",
             "estimatedSize": "Tamanho estimado: {size}",
             "lowDiskLabel": "Pouco espaço no disco.",
             "lowDisk": "Esta é a necessidade {needed} de espaço de trabalho no serviço, que tem {free} gratuito.",
@@ -9513,6 +9705,8 @@
         },
         "filterByChapter": "Filtrar por capítulo",
         "allChapters": "Todos os capítulos",
+        "showAll": "Mostrar todos os destaques",
+        "linkedHighlightUnavailable": "Este destaque não está mais disponível.",
         "untitled": "Sem título",
         "trash": "Lixeira",
         "empty": {
@@ -9941,23 +10135,130 @@
         "kindNoneHint": "Nenhum tipo de volume.",
         "volumeIndexLabel": "Volume que isto pertence",
         "volumeIndexPlaceholder": "Vol.",
+        "volumeIndexHint": "O volume ao qual este capítulo ou edição pertence. Números de edição que reiniciam a cada volume são ordenados volume por volume.",
         "invalidVolumeIndex": "Insira o número do volume como dígitos, como 2."
       },
       "storyGuide": {
         "title": "Guias da história",
         "menu": "Ações guia de histórias",
+        "cardBody": "Cria o guia da história que o Constellations usa nos apps do BookOrbit.",
+        "cardSummary": "Powers Constellations nos aplicativos do BookOrbit.",
+        "card": {
+          "notBuilt": "Ainda não compilado",
+          "checking": "Verificando este livro…",
+          "aiOff": "IA está desligada neste servidor",
+          "tooLarge": "Arquivo muito grande",
+          "tooLong": "Muito longo para este servidor",
+          "tooShort": "Muito curta para um guia",
+          "language": "Idioma não suportado",
+          "unreadable": "Não é possível ler este arquivo",
+          "cantBuild": "Não foi possível construir este livro",
+          "anotherFile": "Outro arquivo tem um",
+          "anotherCopy": "Outra cópia tem uma",
+          "offerMissing": "{count, plural, one {Falta # parte} other {Faltam # partes}}",
+          "offerGap": "Não faz parte do livro",
+          "offerClose": "Texto difere um pouco",
+          "queued": "Na fila",
+          "updateQueued": "Pronto · atualização na fila",
+          "rebuildQueued": "Pronto · recriar na fila",
+          "building": "Construção · {percent}",
+          "buildingStarted": "Construindo…",
+          "updating": "Pronto · atualizando",
+          "rebuilding": "Pronto · reconstrução",
+          "writingChapter": "Escrevendo descrições · {chapter} de {total}",
+          "summarizingChapter": "Resumos de escrita · {chapter} de {total}",
+          "minutesLeft": "{count, plural, one {# min restante} other {# min restante}}",
+          "pausedAt": "Pausado em {percent}",
+          "paused": "Pausado",
+          "pausedUntil": "Pausado até {time}",
+          "updatePausedAt": "Atualização pausada em {percent}",
+          "updatePaused": "Atualização em pausa",
+          "rebuildPausedAt": "Reconstruir pausado em {percent}",
+          "rebuildPaused": "Reconstrução pausada",
+          "resumesOnItsOwn": "Continuar por conta própria",
+          "tryNow": "Tentar agora",
+          "buildFailed": "Falha na compilação",
+          "updateFailed": "Falha ao atualizar",
+          "rebuildFailed": "Falha ao reconstruir",
+          "checkingImport": "Verificando a importação…",
+          "readyCheckingImport": "Pronto · verificando importação",
+          "importWaiting": "Aguardando guia importado",
+          "hiddenUntilChosen": "Oculto até você escolher",
+          "notInUseYet": "Ainda não está em uso",
+          "readyImported": "Pronto· importado {date}",
+          "earlierKeptTo": "Velho mantido em {date}",
+          "earlierStillKept": "Antigo ainda mantido",
+          "importKeptTo": "Importação mantida para {date}",
+          "importStillKept": "Importações ainda mantidas",
+          "readyUpdate": "Pronto · atualização disponível",
+          "estimate": "{count, plural, one {Cerca de # min} other {Cerca de # min}}",
+          "estimateWithCost": "{count, plural, one {Cerca de # minuto · {cost}} other {Cerca de # minutos · {cost}}}",
+          "estimateCost": "Cerca de {cost}",
+          "updateEstimate": "{count, plural, one {# min} other {# min}}",
+          "updateEstimateWithCost": "{count, plural, one {# min · {cost}} other {# min · {cost}}}",
+          "readerBuilding": "Sendo construído para aplicativos",
+          "importGuide": "Importar um guia",
+          "setUpAi": "Configurar IA",
+          "openOnGuideHub": "Abrir no Hub do guia",
+          "aiSettings": "Configurações do servidor AI",
+          "reasons": {
+            "pausedBudget": "O orçamento da IA está sendo utilizado",
+            "pausedOverEstimate": "Acima da sua estimativa de custo",
+            "pausedProviderAuth": "Chave IA não aceita",
+            "pausedProviderDown": "O provedor IA está desligado",
+            "pausedQuota": "A cota IA está sendo usada",
+            "quotaGaveUp": "A cota IA permaneceu usada",
+            "pausedModelMissing": "O modelo de IA não está disponível",
+            "pausedSlotEmpty": "Nenhum modelo de IA escolhido",
+            "pausedOff": "Os guias foram desativados",
+            "pausedUser": "Esperando retomada",
+            "lowCoverage": "AI recusou demais",
+            "requester": "Permissão para iniciar perdida",
+            "sourceChanged": "Arquivo alterado durante a compilação",
+            "unreadable": "Não foi possível ler o arquivo",
+            "tooLong": "Acima de {limit} palavras",
+            "language": "Livro em {language}",
+            "couldNotBuild": "Algo deu errado"
+          }
+        },
         "build": "Construções",
         "update": "Atualizar",
+        "estimate": "{count, plural, one {Cerca de # minuto} other {Cerca de # minutos}}",
+        "estimateWithCost": "{count, plural, one {Cerca de # minuto e {cost}} other {Cerca de # minutos e {cost}}}",
+        "estimateCostNoTime": "Cerca de {cost}. O tempo é exibido após a primeira compilação terminada.",
         "estimateNoTime": "O tempo mostra após a primeira compilação terminada.",
         "checking": "Verificando este livro",
         "waiting": "Guia da história esperando para começar",
         "ahead": "{count, plural, one {# livro à frente} other {# livros à frente}}",
+        "minutesLeft": "{count, plural, one {Cerca de # minuto} other {Cerca de # minutos}}",
         "updating": "Atualizando o guia de história",
         "rebuilding": "Reconstruindo o guia da história",
         "updateAvailable": "Está disponível um guia de história melhorado",
         "builtOn": "Criado em {date}",
         "builtWith": "Feito {date} com {models}",
         "readyInApps": "Pronto nos aplicativos do BookOrbit",
+        "ready": "Pronto nos aplicativos",
+        "readyPartial": "Pronto · {percent} do livro",
+        "builtShort": "Criado em {date}",
+        "onGuideHub": "No Hub do guia",
+        "info": "Como o guia de histórias funciona nos apps",
+        "memberBuilding": "Construindo o guia de histórias",
+        "memberBuildingHint": "Estará pronto nos aplicativos do BookOrbit quando terminar.",
+        "counts": {
+          "label": "O que este guia possui",
+          "people": "{count, plural, one {Pessoa} other {Pessoas}}",
+          "places": "{count, plural, one {Local} other {Locais}}",
+          "terms": "{count, plural, one {Termo} other {Termos}}",
+          "ties": "{count, plural, one {Nível} other {Níveis}}",
+          "summaries": "{count, plural, one {Resumo} other {Resumos}}"
+        },
+        "howItWorks": {
+          "title": "Guia da história nos aplicativos",
+          "link": "Como isso funciona",
+          "description": "{title} · {covers} · Construído em {date}",
+          "coversWhole": "Cobre todo o livro",
+          "coversPart": "Cobre {percent} do livro"
+        },
         "builtWholeBook": "Criado em {date} · livro inteiro",
         "builtPartOfBook": "Construído em {date} · {percent} do livro",
         "importedOn": "Importado {date}",
@@ -10074,10 +10375,57 @@
           "download": "Download",
           "failed": "Não foi possível carregar o guia da história."
         },
+        "publish": {
+          "publishesPublicAs": "Publique um link público como {login}",
+          "copy": "Copiar o link",
+          "copied": "Link copiado",
+          "link": "Link de guia público",
+          "held": "Aguardando análise",
+          "heldHint": "A cópia do link fica disponível após aprovação.",
+          "challenge": "Guia da verificação humana do Hub",
+          "unavailable": "O Guia Hub não pôde ser alcançado. Tente novamente daqui a pouco.",
+          "rateLimited": "O limite da taxa do Hub do Guia foi atingido. Tente novamente mais tarde.",
+          "rateLimitedUntil": "O limite da taxa do Hub do guia foi atingido. Tente novamente após {time}.",
+          "expired": "A conexão expirou. Conecte ao GitHub e tente novamente.",
+          "tooLarge": "Este guia é maior do que o Guia Hub aceita.",
+          "refused": "O Guia Hub não pôde publicar este guia.",
+          "exists": "O Centro Guia já tem esse guia ou um muito parecido, então nada de novo foi publicado.",
+          "captcha": "A verificação humana não passou. Tente publicá-la novamente."
+        },
+        "publishDialog": {
+          "title": "Publicar para Guia do Hub",
+          "hint": "Publicar publicamente como seu usuário do GitHub.",
+          "public": "Guias publicados são públicos. Correções feitas no BookOrbit permanecem neste servidor.",
+          "where": "Em guides.bookorbit.app",
+          "credit": "Qualquer pessoa pode fazer o download lá. É creditado em {login}."
+        },
         "import": {
           "action": "Importar",
           "title": "Importar um guia de histórias",
+          "cardHint": "Este servidor não pode construir um agora, mas pode usar um de outro servidor.",
+          "settingsHint": "Configure IA para construí-los aqui.",
+          "drop": "Solte um arquivo aqui, ou clique para escolher",
+          "chooseFile": "Escolha um arquivo",
+          "fileType": "Um arquivo {extension} de outro BookOrbit",
+          "trust": "Todos que lêem este livro veem o guia. Importando de pessoas nas quais você confia: alguém ruim pode da spoiler da história.",
+          "reading": "Enviando o arquivo",
+          "read": "Arquivo lido",
+          "comparing": "Comparando-a com este livro",
+          "checking": "Verificando o guia importado",
+          "waiting": "Um guia importado está aguardando uma escolha.",
+          "compare": "Comparar",
+          "decide": "Escolher",
+          "most": "Este guia se encaixa na maior parte desta cópia",
+          "skip": "Não importar",
+          "use": "Usar",
+          "there": "Importá-lo lá",
+          "another": "Escolher outro arquivo",
+          "added": "Guia de histórias importadas",
+          "addedTo": "Guia das histórias importadas em {title}",
+          "addedFacts": "{facts}. Pronto nos aplicativos do BookOrbit.",
+          "openBook": "Abrir",
           "answers": {
+            "noMatchTitle": "Este guia é para outro livro",
             "noMatchUnknown": "Ele não serve para o texto deste.",
             "madeFor": "Foi feito para {title}.",
             "madeForBy": "Foi feito para {title} por {authors}.",
@@ -10145,9 +10493,11 @@
           },
           "fitWhole": "O livro inteiro",
           "fitMost": "{percent}, alguns detalhes podem ser mostrados em atraso",
+          "fitChapters": "{here} de {total} capítulos",
           "fixesStay": "manteve de qualquer forma",
           "fixesCome": "vêm junto",
           "unknown": "Desconhecido",
+          "moved": "O guia em uso mudou enquanto isso. Isto se compara ao novo.",
           "people": "Como cada um descreve",
           "person": "Pessoa",
           "noPeople": "Depois de ler um pouco do livro, ambas as descrições das pessoas que você conheceu são exibidas aqui.",
@@ -10312,7 +10662,8 @@
       },
       "toast": {
         "success": "Foram movidos {count} livros para {library}",
-        "partial": "Os livros {moved} movidos, {failed} falharam"
+        "partial": "Os livros {moved} movidos, {failed} falharam",
+        "cancelled": "{count, plural, one {Movimentação cancelada após # livro.} other {Movimentação cancelada após # livros.}}"
       }
     },
     "gridShape": {
@@ -10777,7 +11128,14 @@
       "makeMain": "Tornar esta a edição principal",
       "sheet": {
         "title": "Edições de um livro",
+        "description": "Agrupe registros separados do mesmo livro, como o seu audioobook, uma tradução ou outra impressão, mesmo entre bibliotecas. Cada edição mantém seus próprios arquivos e lendo o progresso.",
+        "selectedHeading": "{count, plural, one {# edição} other {# edições}}",
+        "mainHint": "O primeiro é a edição principal. Quando as edições são listadas juntas, cada leitor vê aquela que lê e a última edição.",
+        "confirm": "{count, plural, one {Grupo # edição} other {Grupo # edições}}",
+        "confirmEmpty": "Edições do grupo",
         "grouping": "Agrupando...",
+        "grouped": "{count, plural, one {Agrupado # edição} other {Agrupado # edições}}",
+        "pickerHint": "Encontre outra edição deste livro em qualquer biblioteca que você possa editar, como o seu audiobook ou uma tradução.",
         "alreadyGrouped": "Já agrupado com outras edições",
         "mainBadge": "Edição principal"
       },
@@ -12151,13 +12509,15 @@
       "scoreShort": "O arquivo importado marcou {score} em relação a esta solicitação, abaixo do {threshold} necessário para arquivar automaticamente.",
       "scoreClears": "O arquivo importado marcou {score}, que limpa o {threshold} necessário para arquivá-lo automaticamente.",
       "verificationOff": "Verificação de importação está desligada, então este arquivo nunca foi avaliado como solicitação.",
+      "editionHeld": "O título e o autor correspondem, mas o arquivo parece uma edição mais antiga que o solicitado, por isso está esperando por você.",
       "heldOnRequest": "Esta versão foi enviada para ser verificada antes de ser arquivada, por isso está aguardando por você.",
       "reason": {
         "isbn_match": "O ISBN é um que foi solicitado.",
         "above_threshold": "Parece que o livro que foi solicitado.",
         "below_threshold": "Verifique os campos abaixo e decida se ele é o livro correto.",
         "author_mismatch": "O título é parecido, mas o autor é outra pessoa.",
-        "no_title": "O arquivo não possui um título legível, então não havia nada para comparar."
+        "no_title": "O arquivo não possui um título legível, então não havia nada para comparar.",
+        "edition_mismatch": "O título e o autor correspondem, mas o arquivo diz que é uma edição mais velha que a que foi solicitada."
       },
       "field": {
         "title": "Título",
@@ -14868,6 +15228,110 @@
       "label": "Ignorar resultados em cache",
       "hint": "Perguntar a cada provedor novamente em vez de reutilizar as respostas salvas. É mais lento e usa mais do subsídio de solicitação de cada provedor.",
       "runHint": "Aplica-se à execução que você começa aqui. Cada provedor é perguntado novamente, em vez de reutilizar respostas salvas, que é mais lento."
+    }
+  },
+  "cawpile": {
+    "title": "Classificar com CAWPILE",
+    "chip": {
+      "empty": "Classificar com CAWPILE",
+      "scored": "Pontuação CAWPILE {score} acima de 10",
+      "scoredByHand": "Pontuação CAWPILE {score} de 10, estrelas alteradas manualmente"
+    },
+    "kind": {
+      "label": "Tipo de livro",
+      "fiction": "Ficção",
+      "nonfiction": "Não-ficção"
+    },
+    "slots": {
+      "fiction": {
+        "c": {
+          "name": "Personagens",
+          "hint": "As pessoas se sentiram reais?"
+        },
+        "a": {
+          "name": "Atmosfera",
+          "hint": "Você pode ver e sentir o cenário?"
+        },
+        "w": {
+          "name": "Escrita",
+          "hint": "A história funcionou para você?"
+        },
+        "p": {
+          "name": "Plot",
+          "hint": "A história se manteve unida e avançou?"
+        },
+        "i": {
+          "name": "Intriga",
+          "hint": "Você queria continuar lendo?"
+        },
+        "l": {
+          "name": "Lógica",
+          "hint": "O mundo e o seus personagens fizeram sentido?"
+        },
+        "e": {
+          "name": "Prazer",
+          "hint": "O quanto você o gostou?"
+        }
+      },
+      "nonfiction": {
+        "c": {
+          "name": "Credibilidade",
+          "hint": "Foi bem pesquisado na fonte?"
+        },
+        "a": {
+          "name": "Autenticidade",
+          "hint": "Disse alguma coisa a si mesmo?"
+        },
+        "w": {
+          "name": "Gravando",
+          "hint": "A história funcionou para você?"
+        },
+        "p": {
+          "name": "Impacto pessoal",
+          "hint": "Mudou como você pensa ou acha?"
+        },
+        "i": {
+          "name": "Intriga",
+          "hint": "Você queria continuar lendo?"
+        },
+        "l": {
+          "name": "Lógica",
+          "hint": "Terá sido claro e bem discutido?"
+        },
+        "e": {
+          "name": "Prazer",
+          "hint": "O quanto você o gostou?"
+        }
+      }
+    },
+    "editor": {
+      "defaultHint": "Marque cada um de 1 a 10.",
+      "starsSetByHand": "As estrelas foram definidas para {stars} manualmente.",
+      "starsRemovedByHand": "As estrelas foram removidas manualmente.",
+      "match": "Correspondência CAWPILE",
+      "stars": "{count, plural, one {# estrela} other {# estrelas}}",
+      "scoreAll": "Pontue todas as sete para salvar",
+      "progress": "{done}/{total}",
+      "progressLabel": "{done} de {total} concluído",
+      "outOf": "/{max}",
+      "remove": "Remover",
+      "saveFailed": "A classificação CAWPILE não pôde ser salva.",
+      "removeFailed": "A classificação CAWPILE não pôde ser removida."
+    },
+    "export": {
+      "score": "CAWPILE {score}",
+      "slotScore": "{name} {score}"
+    },
+    "fields": {
+      "cawpileScore": "Pontuação",
+      "cawpileKind": "Tipo",
+      "cawpileC": "Caracteres / Credibilidade",
+      "cawpileA": "Ambiente / Autenticidade",
+      "cawpileW": "Escrita",
+      "cawpileP": "Plot / Impacto Pessoal",
+      "cawpileI": "Intriga",
+      "cawpileL": "Lógica",
+      "cawpileE": "Prazer"
     }
   },
   "metadataScore": {
