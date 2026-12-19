@@ -2,7 +2,6 @@
 import { computed, defineAsyncComponent, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { Orbit } from '@lucide/vue'
 import type { Library } from '@bookorbit/types'
 import { formatCompactNumber } from '@/i18n/formatters'
 import { Sidebar, SidebarContent, SidebarHeader, SidebarRail, SidebarSeparator, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
@@ -196,7 +195,31 @@ async function onLibrarySaved(library: Library) {
             class="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--shell-radius) bg-primary ring-1 ring-(--shell-accent-line)"
             aria-hidden="true"
           >
-            <Orbit :size="21" class="text-primary-foreground" />
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 512 512"
+              class="h-[21px] w-[21px] text-primary-foreground"
+              fill="currentColor"
+              stroke="currentColor"
+            >
+              <g transform="rotate(-22 256 258)">
+                <path d="M62 258 A194 74 0 0 1 450 258" fill="none" stroke-width="20" stroke-linecap="round" />
+              </g>
+              <g>
+                <path
+                  d="M256 196 C222 170 174 160 108 164 C100 164 94 170 94 178 L94 320 C94 328 101 334 109 333 C172 329 220 340 256 366 Z"
+                  stroke="none"
+                />
+                <path
+                  d="M256 196 C290 170 338 160 404 164 C412 164 418 170 418 178 L418 320 C418 328 411 334 403 333 C340 329 292 340 256 366 Z"
+                  stroke="none"
+                />
+              </g>
+              <g transform="rotate(-22 256 258)">
+                <path d="M450 258 A194 74 0 0 1 62 258" fill="none" stroke-width="20" stroke-linecap="round" />
+                <circle cx="450" cy="258" r="26" stroke="none" />
+              </g>
+            </svg>
           </div>
           <span class="truncate font-serif text-[18px] font-semibold leading-none text-sidebar-foreground group-data-[collapsible=icon]:hidden">
             Book<span class="text-primary"> Orbit</span>
