@@ -80,3 +80,69 @@ export function linkedMediumLabel(kind: BookMediaKind): string {
       return i18n.global.t('book.link.medium.unknown')
   }
 }
+
+export type LinkedMediaAvailability = {
+  hasEbook: boolean
+  hasAudio: boolean
+  linkedEbookId: number | null
+  linkedAudiobookId: number | null
+}
+
+/**
+ * Determines if a book has both ebook and audiobook available, considering both
+ * the book's own files and any linked books. Returns the ids of the linked books
+ * when the other medium comes from a linked book rather than the book itself.
+ */
+export function getLinkedMediaAvailability(
+  ownHasEbook: boolean,
+  ownHasAudio: boolean,
+  linked: BookCardLinkInfo | null | undefined,
+): LinkedMediaAvailability {
+  let hasEbook = ownHasEbook
+  let hasAudio = ownHasAudio
+  let linkedEbookId: number | null = null
+  let linkedAudiobookId: number | null = null
+
+  for (const book of linked?.books ?? []) {
+    if (!hasEbook && book.mediaKind === 'ebook') {
+      hasEbook = true
+      linkedEbookId = book.bookId
+    }
+    if (!hasAudio && book.mediaKind === 'audiobook') {
+      hasAudio = true
+      linkedAudiobookId = book.bookId
+    }
+    if (hasEbook && hasAudio) break
+  }
+
+  return { hasEbook, hasAudio, linkedEbookId, linkedAudiobookId }
+}
+
+/**
+ * Version of getLinkedMediaAvailability for BookDetail, which uses linkedBooks (LinkedBookSummary[])
+ * instead of linked (BookCardLinkInfo).
+ */
+export function getDetailLinkedMediaAvailability(
+  ownHasEbook: boolean,
+  ownHasAudio: boolean,
+  linkedBooks: Array<{ bookId: number; mediaKind: BookMediaKind }> | null | undefined,
+): LinkedMediaAvailability {
+  let hasEbook = ownHasEbook
+  let hasAudio = ownHasAudio
+  let linkedEbookId: number | null = null
+  let linkedAudiobookId: number | null = null
+
+  for (const book of linkedBooks ?? []) {
+    if (!hasEbook && book.mediaKind === 'ebook') {
+      hasEbook = true
+      linkedEbookId = book.bookId
+    }
+    if (!hasAudio && book.mediaKind === 'audiobook') {
+      hasAudio = true
+      linkedAudiobookId = book.bookId
+    }
+    if (hasEbook && hasAudio) break
+  }
+
+  return { hasEbook, hasAudio, linkedEbookId, linkedAudiobookId }
+}

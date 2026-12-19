@@ -85,6 +85,7 @@ import { bookEditions, deleteEditionsChoice } from '@/features/book/lib/book-edi
 import BookTaxonomyPill from '@/features/book/components/detail/details/BookTaxonomyPill.vue'
 import { useBookLinkActions } from '@/features/book/composables/useBookLinkActions'
 import type { LinkSeedBook } from '@/features/book/lib/book-link'
+import { getDetailLinkedMediaAvailability } from '@/features/book/lib/book-link'
 import MoveToLibrarySheet from '@/features/book/components/MoveToLibrarySheet.vue'
 import ResetReadingStateDialog from '@/features/book/components/ResetReadingStateDialog.vue'
 import SendBookDialog from '@/features/email/components/SendBookDialog.vue'
@@ -426,6 +427,19 @@ const openableFiles = computed(() =>
     .filter((file) => READER_OPENABLE_FORMATS.has(file.format!.toLowerCase())),
 )
 const hasMultipleFiles = computed(() => openableFiles.value.length > 1)
+
+const ownHasEbook = computed(() => props.book.files.some((f) => f.format && FORMAT_TO_GROUP[f.format] !== 'audio'))
+const ownHasAudio = computed(() => hasAudioFile.value)
+const linkedMediaAvailability = computed(() => getDetailLinkedMediaAvailability(ownHasEbook.value, ownHasAudio.value, linkedBooks.value))
+const hasBothFormats = computed(() => linkedMediaAvailability.value.hasEbook && linkedMediaAvailability.value.hasAudio)
+const ebookFile = computed(() =>
+  props.book.files.find((f) => f.format && FORMAT_TO_GROUP[f.format] !== 'audio' && READER_OPENABLE_FORMATS.has(f.format.toLowerCase())),
+)
+const audioFile = computed(() => {
+  const audioEntry = formatEntries.value.find((entry) => entry.audio)
+  return audioEntry?.files[0] ?? null
+})
+
 const {
   sync: readAloudSync,
   loadState: readAloudSyncLoadState,
@@ -1264,6 +1278,22 @@ function openBookFile(file: BookDetail['files'][number], mode?: 'peek') {
   })
 }
 
+function openEbook() {
+  if (ebookFile.value) {
+    openBookFile(ebookFile.value)
+  } else if (linkedMediaAvailability.value.linkedEbookId) {
+    router.push({ name: 'book-detail', params: { bookId: linkedMediaAvailability.value.linkedEbookId } })
+  }
+}
+
+function openAudiobook() {
+  if (audioFile.value) {
+    openBookFile(audioFile.value)
+  } else if (linkedMediaAvailability.value.linkedAudiobookId) {
+    router.push({ name: 'book-detail', params: { bookId: linkedMediaAvailability.value.linkedAudiobookId } })
+  }
+}
+
 function isResettingFile(fileId: number | null): boolean {
   return fileId != null && resettingFileIds.value.includes(fileId)
 }
@@ -1566,10 +1596,71 @@ watch(
       <div data-test="cover-actions">
         <div class="space-y-2">
           <div class="flex gap-2">
-            <!-- Read/Play button: split when multiple files, plain when single -->
-            <div v-if="hasMultipleFiles" class="flex flex-1 h-9 rounded-md overflow-hidden">
+            <!-- Split Read/Listen buttons when both ebook and audiobook are available (own or linked) -->
+            <template v-if="hasBothFormats">
               <button
-                class="flex flex-1 items-center justify-center gap-2 bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+                class="flex flex-1 items-center justify-center gap-2 h-9 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+                :disabled="!ebookFile && !linkedMediaAvailability.linkedEbookId"
+                @click="openEbook"
+              >
+                <BookOpen class="size-4" />
+                {{ t('book.detail.details.read') }}
+              </button>
+              <button
+                class="flex flex-1 items-center justify-center gap-2 h-9 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+                :disabled="!audioFile && !linkedMediaAvailability.linkedAudiobookId"
+                @click="openAudiobook"
+              >
+                <Headphones class="size-4" />
+                {{ t('book.detail.details.listen') }}
+              </button>
+            </template>
+            <!-- Read/Play button: split when multiple files, plain when single -->
+            <template v-else>
+              <div v-if="hasMultipleFiles" class="flex flex-1 h-9 rounded-md overflow-hidden">
+                <button
+                  class="flex flex-1 items-center justify-center gap-2 bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+                  :disabled="!primaryFile"
+                  @click="openBook"
+                >
+                  <Headphones v-if="isPrimaryAudio" class="size-4" />
+                  <BookOpen v-else class="size-4" />
+                  {{ isPrimaryAudio ? t('book.detail.details.listen') : t('book.detail.details.read') }}
+                </button>
+                <div class="w-px bg-primary-foreground/20 shrink-0" />
+                <Popover :open="readMenuOpen" @update:open="(v) => (readMenuOpen = v)">
+                  <PopoverTrigger as-child>
+                    <button
+                      class="w-8 shrink-0 flex items-center justify-center bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                      :title="t('book.detail.details.chooseFormat')"
+                    >
+                      <ChevronDown class="size-3.5" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent class="w-52 p-1" align="end">
+                    <button
+                      v-for="file in openableFiles"
+                      :key="file.id"
+                      class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
+                      @click="openBookFile(file)"
+                    >
+                      <BookFormatChip :format-key="fileFormatKey(file) ?? '?'" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
+                      <span class="flex-1 text-left text-muted-foreground text-xs truncate">
+                        <template v-if="isMultiTrackAudio && FORMAT_TO_GROUP[file.format!] === 'audio'">{{
+                          t('book.detail.details.audiobook')
+                        }}</template>
+                        <template v-else>{{ formatFileSize(file.sizeBytes) }}</template>
+                      </span>
+                      <span v-if="file.role === 'primary' && !isMultiTrackAudio" class="text-[10px] text-primary font-medium shrink-0">{{
+                        t('book.detail.details.primary')
+                      }}</span>
+                    </button>
+                  </PopoverContent>
+                </Popover>
+              </div>
+              <button
+                v-else
+                class="flex flex-1 items-center justify-center gap-2 h-9 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
                 :disabled="!primaryFile"
                 @click="openBook"
               >
@@ -1577,47 +1668,7 @@ watch(
                 <BookOpen v-else class="size-4" />
                 {{ isPrimaryAudio ? t('book.detail.details.listen') : t('book.detail.details.read') }}
               </button>
-              <div class="w-px bg-primary-foreground/20 shrink-0" />
-              <Popover :open="readMenuOpen" @update:open="(v) => (readMenuOpen = v)">
-                <PopoverTrigger as-child>
-                  <button
-                    class="w-8 shrink-0 flex items-center justify-center bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
-                    :title="t('book.detail.details.chooseFormat')"
-                  >
-                    <ChevronDown class="size-3.5" />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent class="w-52 p-1" align="end">
-                  <button
-                    v-for="file in openableFiles"
-                    :key="file.id"
-                    class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
-                    @click="openBookFile(file)"
-                  >
-                    <BookFormatChip :format-key="fileFormatKey(file) ?? '?'" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
-                    <span class="flex-1 text-left text-muted-foreground text-xs truncate">
-                      <template v-if="isMultiTrackAudio && FORMAT_TO_GROUP[file.format!] === 'audio'">{{
-                        t('book.detail.details.audiobook')
-                      }}</template>
-                      <template v-else>{{ formatFileSize(file.sizeBytes) }}</template>
-                    </span>
-                    <span v-if="file.role === 'primary' && !isMultiTrackAudio" class="text-[10px] text-primary font-medium shrink-0">{{
-                      t('book.detail.details.primary')
-                    }}</span>
-                  </button>
-                </PopoverContent>
-              </Popover>
-            </div>
-            <button
-              v-else
-              class="flex flex-1 items-center justify-center gap-2 h-9 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
-              :disabled="!primaryFile"
-              @click="openBook"
-            >
-              <Headphones v-if="isPrimaryAudio" class="size-4" />
-              <BookOpen v-else class="size-4" />
-              {{ isPrimaryAudio ? t('book.detail.details.listen') : t('book.detail.details.read') }}
-            </button>
+            </template>
 
             <Tooltip>
               <TooltipTrigger as-child>

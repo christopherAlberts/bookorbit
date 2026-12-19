@@ -14,7 +14,8 @@ import { useCoverVersions } from '../composables/useCoverVersions'
 import BookFormatChip from './BookFormatChip.vue'
 import { bookFormatEntries, fileFormatKey } from '../lib/book-formats'
 import { displayPublishedDate } from '../lib/published-date'
-import { FORMAT_TO_GROUP, getPrimaryBookFile, isComicFormat } from '@bookorbit/types'
+import { FORMAT_TO_GROUP, getPrimaryBookFile, isComicFormat, READER_OPENABLE_FORMATS } from '@bookorbit/types'
+import { getDetailLinkedMediaAvailability } from '../lib/book-link'
 import { useBookCoverAspectRatio } from '../composables/useBookCoverAspectRatio'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -107,6 +108,20 @@ const primaryFile = computed(() => (detail.value ? getPrimaryBookFile(detail.val
 const isPrimaryAudio = computed(() => primaryFile.value?.format != null && FORMAT_TO_GROUP[primaryFile.value.format] === 'audio')
 const isPrimaryComic = computed(() => primaryFile.value?.format != null && isComicFormat(primaryFile.value.format))
 const formatEntries = computed(() => (detail.value ? bookFormatEntries(detail.value.files, detail.value.formatPriority) : []))
+
+const ownHasEbook = computed(() => detail.value?.files.some((f) => f.format && FORMAT_TO_GROUP[f.format] !== 'audio') ?? false)
+const ownHasAudio = computed(() => detail.value?.files.some((f) => f.format && FORMAT_TO_GROUP[f.format] === 'audio') ?? false)
+const linkedBooks = computed(() => detail.value?.linkedBooks ?? [])
+const linkedMediaAvailability = computed(() => getDetailLinkedMediaAvailability(ownHasEbook.value, ownHasAudio.value, linkedBooks.value))
+const hasBothFormats = computed(() => linkedMediaAvailability.value.hasEbook && linkedMediaAvailability.value.hasAudio)
+const ebookFile = computed(
+  () =>
+    detail.value?.files.find((f) => f.format && FORMAT_TO_GROUP[f.format] !== 'audio' && READER_OPENABLE_FORMATS.has(f.format.toLowerCase())) ?? null,
+)
+const audioFile = computed(() => {
+  const audioEntry = formatEntries.value.find((entry) => entry.audio)
+  return audioEntry?.files[0] ?? null
+})
 const publishedDisplay = computed(() => (detail.value ? displayPublishedDate(detail.value.publishedDate, detail.value.publishedYear) : null))
 
 function providerLinkStyle(provider: string) {
@@ -149,6 +164,36 @@ function openBook() {
 
 function peekBook() {
   openBookWithMode('peek')
+}
+
+function openEbook() {
+  if (!detail.value) return
+  if (ebookFile.value) {
+    router.push({
+      name: 'reader',
+      params: { bookId: detail.value.id, fileId: ebookFile.value.id },
+      query: { format: ebookFile.value.format ?? 'epub' },
+    })
+    emit('update:open', false)
+  } else if (linkedMediaAvailability.value.linkedEbookId) {
+    router.push({ name: 'book-detail', params: { bookId: linkedMediaAvailability.value.linkedEbookId } })
+    emit('update:open', false)
+  }
+}
+
+function openAudiobook() {
+  if (!detail.value) return
+  if (audioFile.value) {
+    router.push({
+      name: 'reader',
+      params: { bookId: detail.value.id, fileId: audioFile.value.id },
+      query: { format: audioFile.value.format ?? 'm4b' },
+    })
+    emit('update:open', false)
+  } else if (linkedMediaAvailability.value.linkedAudiobookId) {
+    router.push({ name: 'book-detail', params: { bookId: linkedMediaAvailability.value.linkedAudiobookId } })
+    emit('update:open', false)
+  }
 }
 
 function editMetadata() {
@@ -391,7 +436,29 @@ function handleDelete() {
 
           <!-- Footer: actions -->
           <div class="p-4 border-t shrink-0 flex gap-2">
+            <!-- Split Read/Listen buttons when both formats are available (own or linked) -->
+            <template v-if="hasBothFormats">
+              <button
+                class="flex flex-1 items-center justify-center gap-2 h-9 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+                :disabled="!ebookFile && !linkedMediaAvailability.linkedEbookId"
+                :aria-label="t('book.actions.read')"
+                @click="openEbook"
+              >
+                <BookOpen class="size-4" />
+                <span class="hidden sm:inline">{{ t('book.actions.read') }}</span>
+              </button>
+              <button
+                class="flex flex-1 items-center justify-center gap-2 h-9 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+                :disabled="!audioFile && !linkedMediaAvailability.linkedAudiobookId"
+                :aria-label="t('book.actions.listen')"
+                @click="openAudiobook"
+              >
+                <Headphones class="size-4" />
+                <span class="hidden sm:inline">{{ t('book.actions.listen') }}</span>
+              </button>
+            </template>
             <button
+              v-else
               class="flex flex-1 items-center justify-center gap-2 h-9 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
               :disabled="!primaryFile"
               :aria-label="isPrimaryAudio ? t('book.actions.listen') : t('book.actions.read')"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BookCard, BookFileRef } from '@bookorbit/types'
 import { getBookMediaProfile, getPrimaryBookFile, READER_OPENABLE_FORMATS } from '@bookorbit/types'
+import { getLinkedMediaAvailability } from '../lib/book-link'
 import BookCoverArtwork from './BookCoverArtwork.vue'
 import BookCoverSurface from './BookCoverSurface.vue'
 import { computed, inject, ref, watch } from 'vue'
@@ -124,6 +125,24 @@ const isComic = computed(() => mediaProfile.value.primaryMediaKind === 'comic')
 const formatEntries = computed(() => bookFormatEntries(props.book.files))
 const readableEntries = computed(() => formatEntries.value.filter((entry) => READER_OPENABLE_FORMATS.has(entry.files[0]!.format!.toLowerCase())))
 const canRead = computed(() => primaryFile.value !== null && !isMissing.value)
+
+const linkedMediaAvailability = computed(() =>
+  getLinkedMediaAvailability(mediaProfile.value.hasEbook, mediaProfile.value.hasAudio, props.book.linked),
+)
+const hasBothFormats = computed(() => linkedMediaAvailability.value.hasEbook && linkedMediaAvailability.value.hasAudio)
+const ebookFile = computed(
+  () =>
+    props.book.files.find(
+      (f) =>
+        f.format &&
+        !['m4b', 'mp3', 'm4a', 'opus', 'ogg', 'flac'].includes(f.format.toLowerCase()) &&
+        READER_OPENABLE_FORMATS.has(f.format.toLowerCase()),
+    ) ?? null,
+)
+const audioFile = computed(() => {
+  const audioEntry = formatEntries.value.find((entry) => entry.audio)
+  return audioEntry?.files[0] ?? null
+})
 const offersMove = computed(() => props.allowMoveToLibrary === true && canEditMetadata.value)
 
 const metaLine = computed(() => {
@@ -195,6 +214,22 @@ function readEntryLabel(entry: BookFormatEntry): string {
 
 function openEntry(entry: BookFormatEntry) {
   openFile(entry.files[0]!)
+}
+
+function openEbook() {
+  if (ebookFile.value) {
+    openFile(ebookFile.value)
+  } else if (linkedMediaAvailability.value.linkedEbookId) {
+    router.push({ name: 'book-detail', params: { bookId: linkedMediaAvailability.value.linkedEbookId } })
+  }
+}
+
+function openAudiobook() {
+  if (audioFile.value) {
+    openFile(audioFile.value)
+  } else if (linkedMediaAvailability.value.linkedAudiobookId) {
+    router.push({ name: 'book-detail', params: { bookId: linkedMediaAvailability.value.linkedAudiobookId } })
+  }
 }
 
 function openQuickView() {
@@ -465,8 +500,38 @@ function handleRowAuxClick(event: MouseEvent) {
         <PersonalRatingStars :rating="localRating" :interactive="!isRatingLocked" :disabled="isSavingRating" :size="12" @rate="setRating" />
       </div>
 
-      <!-- Format badges -->
-      <div class="flex items-center gap-1">
+      <!-- Split Read/Listen buttons when both formats are available (own or linked) -->
+      <div v-if="hasBothFormats && !isMissing" class="hidden sm:flex items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-xs bg-primary/15 text-primary hover:bg-primary/25 transition-colors"
+              :aria-label="t('book.actions.read')"
+              @click="openEbook"
+            >
+              <BookOpen class="size-3 shrink-0" />
+              <span>{{ t('book.actions.read') }}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{{ t('book.actions.read') }}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-xs bg-primary/15 text-primary hover:bg-primary/25 transition-colors"
+              :aria-label="t('book.actions.listen')"
+              @click="openAudiobook"
+            >
+              <Headphones class="size-3 shrink-0" />
+              <span>{{ t('book.actions.listen') }}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{{ t('book.actions.listen') }}</TooltipContent>
+        </Tooltip>
+      </div>
+
+      <!-- Format badges (shown when both formats are NOT available, or on mobile) -->
+      <div class="flex items-center gap-1" :class="hasBothFormats && !isMissing ? 'sm:hidden' : ''">
         <span
           v-if="isMissing"
           class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-amber-500/15 text-amber-600 dark:text-amber-400"
