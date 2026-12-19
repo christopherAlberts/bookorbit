@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="o1bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2c2c22"/>
+      <stop offset="1" stop-color="#1a1a10"/>
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed square background for maskable icons - NO rounded corners -->
+  <rect width="512" height="512" fill="url(#o1bg)"/>
+  <!-- back half of the orbit (upper-right arc) -->
+  <g transform="rotate(-22 256 258)">
+    <path d="M62 258 A194 74 0 0 1 450 258" fill="none" stroke="#2dd4bf" stroke-width="20" stroke-linecap="round"/>
+  </g>
+  <!-- open book -->
+  <g fill="#f4f1e6">
+    <path d="M256 196 C222 170 174 160 108 164 C100 164 94 170 94 178 L94 320 C94 328 101 334 109 333 C172 329 220 340 256 366 Z"/>
+    <path d="M256 196 C290 170 338 160 404 164 C412 164 418 170 418 178 L418 320 C418 328 411 334 403 333 C340 329 292 340 256 366 Z"/>
+  </g>
+  <!-- spine crease -->
+  <path d="M256 208 L256 354" stroke="#23231a" stroke-width="10" stroke-linecap="round" opacity="0.8"/>
+  <!-- one bold text line per page -->
+  <g fill="none" stroke="#26261c" stroke-width="12" stroke-linecap="round" opacity="0.45">
+    <path d="M132 232 C170 230 204 238 228 252"/>
+    <path d="M380 232 C342 230 308 238 284 252"/>
+  </g>
+  <!-- front half of the orbit (lower-left arc) + satellite -->
+  <g transform="rotate(-22 256 258)">
+    <path d="M450 258 A194 74 0 0 1 62 258" fill="none" stroke="#2dd4bf" stroke-width="20" stroke-linecap="round"/>
+    <circle cx="450" cy="258" r="26" fill="#2dd4bf" stroke="#23231a" stroke-width="9"/>
+  </g>
+</svg>
