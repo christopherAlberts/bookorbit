@@ -154,6 +154,8 @@ export class DashboardService {
         return this.dashboardRepo.countContinueReadingBooks(accessibleLibraryIds, user.id, contentFilters);
       case ScrollerType.CONTINUE_LISTENING:
         return this.dashboardRepo.countContinueListeningBooks(accessibleLibraryIds, user.id, contentFilters);
+      case ScrollerType.COMPLETED:
+        return this.dashboardRepo.countCompletedBooks(accessibleLibraryIds, user.id, contentFilters);
       case ScrollerType.WANT_TO_READ:
         return this.dashboardRepo.countWantToReadBooks(accessibleLibraryIds, user.id, contentFilters);
       case ScrollerType.UP_NEXT_IN_SERIES:
@@ -222,6 +224,8 @@ export class DashboardService {
         return this.dashboardRepo.findContinueReadingBookIds(accessibleLibraryIds, user.id, clampedLimit, contentFilters, options);
       case ScrollerType.CONTINUE_LISTENING:
         return this.dashboardRepo.findContinueListeningBookIds(accessibleLibraryIds, user.id, clampedLimit, contentFilters, options);
+      case ScrollerType.COMPLETED:
+        return this.dashboardRepo.findCompletedBookIds(accessibleLibraryIds, user.id, clampedLimit, contentFilters, options);
       case ScrollerType.WANT_TO_READ:
         return this.dashboardRepo.findWantToReadBookIds(accessibleLibraryIds, user.id, clampedLimit, contentFilters, options);
       case ScrollerType.UP_NEXT_IN_SERIES:

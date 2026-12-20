@@ -7283,6 +7283,7 @@
     "card": {
       "missing": "Ausente",
       "moreActions": "Mais ações para {title}",
+      "completed": "Concluído",
       "dock": {
         "continue": "Avançar",
         "resume": "Retomar",
@@ -13022,6 +13023,7 @@
       "empty": {
         "continueReading": "Nenhum livro em andamento ainda. Comece a ler um para vê-lo aqui.",
         "continueListening": "Nenhum audiolivro em andamento ainda. Comece a ouvir um para vê-lo aqui.",
+        "completed": "Nenhum livro concluído ainda. Termine um livro ou audiolivro para vê-lo aqui.",
         "wantToRead": "Nenhum livro marcado como quero ler ainda.",
         "upNextInSeries": "Nenhuma escolha para a próxima série ainda. Termine um volume para sugerir o próximo.",
         "recentlyAdded": "Nenhum livro em sua biblioteca ainda.",
@@ -13054,6 +13056,7 @@
         "recentlyAdded": "Adicionados Recentemente",
         "continueReading": "Continuar lendo",
         "continueListening": "Continuar ouvindo",
+        "completed": "Concluídos",
         "wantToRead": "Quero Ler",
         "upNextInSeries": "A Seguir na série",
         "random": "Descubra algo novo",

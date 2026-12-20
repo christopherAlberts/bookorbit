@@ -4,6 +4,7 @@ export const SCROLLER_TYPE = {
   RECENTLY_ADDED: "recently-added",
   CONTINUE_READING: "continue-reading",
   CONTINUE_LISTENING: "continue-listening",
+  COMPLETED: "completed",
   WANT_TO_READ: "want-to-read",
   UP_NEXT_IN_SERIES: "up-next-in-series",
   RANDOM: "random",
@@ -83,6 +84,11 @@ export interface DashboardShelfConfig {
   syncAcrossSessions?: boolean;
   scrollers?: ScrollerConfig[];
   shelfLayout?: DashboardShelfLayout;
+  /**
+   * Bumped when new default shelves are introduced. Clients below this version
+   * append missing defaults once, then keep user removals after that.
+   */
+  defaultsVersion?: number;
 }
 
 export const WIDGET_TYPE = {

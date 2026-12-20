@@ -7,12 +7,15 @@ import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 import { COVER_STACK_ASPECT_RATIO } from '@/features/book/lib/cover-stack'
 import BookCoverArtwork from '@/features/book/components/BookCoverArtwork.vue'
 import BookCoverSurface from '@/features/book/components/BookCoverSurface.vue'
+import CompletedCoverBadge from '@/features/book/components/CompletedCoverBadge.vue'
 
 const props = defineProps<{
   book: Pick<BookDetail, 'id' | 'title' | 'covers' | 'coverVersion'>
   /** The cover that starts in front: the one the page would show on its own. */
   face: CoverMedium
   editable?: boolean
+  /** Show the completed checkmark on the front cover. */
+  completed?: boolean
 }>()
 
 const emit = defineEmits<{ open: [medium: CoverMedium]; edit: [] }>()
@@ -98,6 +101,8 @@ function handleEdit() {
           loading="eager"
           backdrop-class="blur-lg brightness-50"
         />
+        <!-- Bottom-left: edit and medium badges already occupy the top corners. -->
+        <CompletedCoverBadge v-if="completed && card.isFront" position-class="bottom-1.5 left-1.5" />
         <span
           class="pointer-events-none absolute end-1.5 top-1.5 z-[5] inline-flex items-center gap-1 rounded-xs bg-cover-chip px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cover-chip-foreground backdrop-blur-sm"
           aria-hidden="true"

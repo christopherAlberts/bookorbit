@@ -4,6 +4,7 @@ import { getBookMediaKind, getBookMediaProfile, isAudioFormat, READER_OPENABLE_F
 import BookCardFormatBadges from './BookCardFormatBadges.vue'
 import BookCardHoverPanel, { type CardDockAction } from './BookCardHoverPanel.vue'
 import BookCardLabel from './BookCardLabel.vue'
+import CompletedCoverBadge from './CompletedCoverBadge.vue'
 import { bookFormatEntries, fileFormatKey, formatKeyName } from '../lib/book-formats'
 import { cardMediaView } from '../lib/card-media'
 import { cardEditionCount } from '../lib/book-editions'
@@ -509,8 +510,16 @@ watch(
     localReadStatus.value = val ?? null
   },
 )
+const isCompleted = computed(() => localReadStatus.value === 'read')
+const showCompletedBadge = computed(() => isCompleted.value && !props.selectionMode && !isMissing.value)
+/** The dedicated completed checkmark covers `read`; other non-unread statuses keep the optional overlay. */
 const showReadBadge = computed(
-  () => cardOverlays.value.includes('read-status') && localReadStatus.value != null && localReadStatus.value !== 'unread' && !props.selectionMode,
+  () =>
+    cardOverlays.value.includes('read-status') &&
+    localReadStatus.value != null &&
+    localReadStatus.value !== 'unread' &&
+    localReadStatus.value !== 'read' &&
+    !props.selectionMode,
 )
 
 async function handleSetStatus(status: ReadStatus) {
@@ -643,9 +652,10 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
           class="absolute z-10 overflow-hidden rounded-[inherit] [container-type:size]"
           :style="coverOverlayFrameStyle"
         >
-          <!-- Top-left overlay: read status -->
+          <!-- Top-left overlay: completed checkmark (always on) or optional read-status for other states -->
+          <CompletedCoverBadge v-if="showCompletedBadge" />
           <div
-            v-if="showReadBadge && !isMissing"
+            v-else-if="showReadBadge && !isMissing"
             class="absolute top-1.5 left-1.5 z-10 flex items-center justify-center rounded-full bg-black/60 p-1 pointer-events-none transition-opacity duration-150"
             :class="restFadeClass"
           >

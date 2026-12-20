@@ -33,7 +33,7 @@ describe('dashboard library scope', () => {
     expect(dashboardLibraryScopeCacheKey([])).toBe('none');
   });
 
-  it.each(['continue-reading', 'continue-listening', 'up-next-in-series', 'random'] as const)(
+  it.each(['continue-reading', 'continue-listening', 'completed', 'up-next-in-series', 'random'] as const)(
     'leaves libraries hidden from reading shelves off the %s shelf',
     (type) => {
       const user = makeUser({ settings: { libraryVisibility: { hidden: { shelves: [3] } } } });

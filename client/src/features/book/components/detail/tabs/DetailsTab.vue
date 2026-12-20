@@ -99,6 +99,7 @@ import KoreaderResetHoldNotice from '@/features/koreader/components/KoreaderRese
 import PersonalRatingStars from '@/features/book/components/PersonalRatingStars.vue'
 import { formatCommunityRatingValue } from '@/features/book/lib/community-rating'
 import BookCoverSurface from '@/features/book/components/BookCoverSurface.vue'
+import CompletedCoverBadge from '@/features/book/components/CompletedCoverBadge.vue'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import HardcoverBookSyncGridItem from '@/features/hardcover/components/HardcoverBookSyncGridItem.vue'
 import StorygraphBookSyncGridItem from '@/features/storygraph/components/StorygraphBookSyncGridItem.vue'
@@ -734,6 +735,7 @@ const addedDateInput = ref<HTMLInputElement | null>(null)
 const addedDateEditButton = ref<HTMLButtonElement | null>(null)
 
 const localReadStatus = ref<ReadStatus | null>(props.book.readStatus?.status ?? null)
+const isCompleted = computed(() => localReadStatus.value === 'read')
 const savedReadingDates = ref<{ startedAt: string; finishedAt: string }>({
   startedAt: readingDateToDateKey(props.book.readStatus?.startedAt, userTimeZone.value),
   finishedAt: readingDateToDateKey(props.book.readStatus?.finishedAt, userTimeZone.value),
@@ -1465,6 +1467,7 @@ watch(
               :book="book"
               :face="isFaceAudio ? 'audio' : 'ebook'"
               :editable="canEditMetadata"
+              :completed="isCompleted"
               @open="handleCoverStackOpen"
               @edit="openEditCover"
             />
@@ -1495,6 +1498,7 @@ watch(
                 </TooltipTrigger>
                 <TooltipContent>{{ t('book.detail.details.editCover') }}</TooltipContent>
               </Tooltip>
+              <CompletedCoverBadge v-if="isCompleted" />
               <BookCoverArtwork
                 :src="coverSrc"
                 :has-cover="hasCover"

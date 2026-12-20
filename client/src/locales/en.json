@@ -7348,6 +7348,7 @@
       "selectBook": "Select {title}",
       "moreActions": "More actions for {title}",
       "storyGuide": "Story guide ready in the apps",
+      "completed": "Completed",
       "dock": {
         "continue": "Continue",
         "resume": "Resume",
@@ -13584,6 +13585,7 @@
       "empty": {
         "continueReading": "No books in progress yet. Start reading one to see it here.",
         "continueListening": "No audiobooks in progress yet. Start listening to one to see it here.",
+        "completed": "No completed books yet. Finish a book or audiobook to see it here.",
         "wantToRead": "No books marked want to read yet.",
         "upNextInSeries": "No next-in-series picks yet. Finish a volume to surface the next one.",
         "recentlyAdded": "No books in your library yet.",
@@ -13616,6 +13618,7 @@
         "recentlyAdded": "Recently Added",
         "continueReading": "Continue Reading",
         "continueListening": "Continue Listening",
+        "completed": "Completed",
         "wantToRead": "Want to Read",
         "upNextInSeries": "Up Next in Series",
         "random": "Discover Something New",

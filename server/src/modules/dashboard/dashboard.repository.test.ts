@@ -68,11 +68,42 @@ describe('DashboardRepository', () => {
     await expect(repo.findRecentlyAddedBookIds([], 20)).resolves.toEqual([]);
     await expect(repo.findContinueReadingBookIds([], 1, 20)).resolves.toEqual([]);
     await expect(repo.findContinueListeningBookIds([], 1, 20)).resolves.toEqual([]);
+    await expect(repo.findCompletedBookIds([], 1, 20)).resolves.toEqual([]);
     await expect(repo.findWantToReadBookIds([], 1, 20)).resolves.toEqual([]);
     await expect(repo.findUpNextInSeriesBookIds([], 1, 20)).resolves.toEqual([]);
     await expect(repo.findRandomBookIds([], 1, 20)).resolves.toEqual([]);
     expect(db.select).not.toHaveBeenCalled();
     expect(db.execute).not.toHaveBeenCalled();
+  });
+
+  it('maps completed rows to id list ordered by finished_at then updated_at', async () => {
+    const listChain = makeLimitChain([{ id: 12 }, { id: 4 }]);
+    const db = { select: vi.fn().mockReturnValue(listChain) };
+    const repo = new DashboardRepository(db as never);
+
+    const result = await repo.findCompletedBookIds([9, 3], 55, 8);
+    const joinValues = collectValues(listChain.innerJoin.mock.calls[0]?.[1]);
+    const whereValues = collectValues(listChain.where.mock.calls[0]?.[0]);
+
+    expect(result).toEqual([12, 4]);
+    expect(listChain.innerJoin).toHaveBeenCalledTimes(1);
+    expect(listChain.innerJoin.mock.calls[0]?.[0]).toBe(userBookStatus);
+    expect(joinValues).toEqual(expect.arrayContaining([55]));
+    expect(whereValues).toEqual(expect.arrayContaining([9, 3, 'present', 'read']));
+    expect(listChain.orderBy).toHaveBeenCalledTimes(1);
+    expect(listChain.limit).toHaveBeenCalledWith(8);
+  });
+
+  it('counts completed books with the same read-status filter', async () => {
+    const countChain = makeLimitChain([{ value: 5 }]);
+    countChain.where.mockResolvedValue([{ value: 5 }]);
+    const db = { select: vi.fn().mockReturnValue(countChain) };
+    const repo = new DashboardRepository(db as never);
+
+    await expect(repo.countCompletedBooks([2], 11)).resolves.toBe(5);
+    expect(countChain.innerJoin.mock.calls[0]?.[0]).toBe(userBookStatus);
+    expect(collectValues(countChain.innerJoin.mock.calls[0]?.[1])).toEqual(expect.arrayContaining([11]));
+    expect(collectValues(countChain.where.mock.calls[0]?.[0])).toEqual(expect.arrayContaining([2, 'present', 'read']));
   });
 
   it('maps recently added rows to id list', async () => {

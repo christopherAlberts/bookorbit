@@ -15,8 +15,12 @@ function signedIn(settings: AuthUser['settings'] = {}, id = 1) {
 
 const STORAGE_KEY = 'bookorbit:dashboard:config'
 
-function storedConfig(): { scrollers: ScrollerConfig[]; shelfLayout: string } {
-  return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as { scrollers: ScrollerConfig[]; shelfLayout: string }
+function storedConfig(): { scrollers: ScrollerConfig[]; shelfLayout: string; defaultsVersion?: number } {
+  return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as {
+    scrollers: ScrollerConfig[]
+    shelfLayout: string
+    defaultsVersion?: number
+  }
 }
 
 describe('useDashboardConfig', () => {
@@ -165,6 +169,7 @@ describe('useDashboardConfig', () => {
             smartScopeId: '42',
           },
         ],
+        defaultsVersion: 2,
       }),
     )
 
@@ -197,14 +202,15 @@ describe('useDashboardConfig', () => {
       ['random', 'Discover Something New', true, 2],
       ['continue-reading', 'Continue Reading', true, 3],
       ['continue-listening', 'Continue Listening', true, 4],
-      ['want-to-read', 'Want to Read', false, 5],
-      ['up-next-in-series', 'Up Next in Series', false, 6],
+      ['completed', 'Completed', true, 5],
+      ['want-to-read', 'Want to Read', false, 6],
+      ['up-next-in-series', 'Up Next in Series', false, 7],
     ])
 
     addScroller('smart-scope')
 
-    expect(scrollers.value).toHaveLength(7)
-    expect(DEFAULT_SCROLLERS).toHaveLength(6)
+    expect(scrollers.value).toHaveLength(8)
+    expect(DEFAULT_SCROLLERS).toHaveLength(7)
   })
 
   it('drops stored shelves of a type this client no longer has and never writes them back', async () => {
@@ -214,6 +220,7 @@ describe('useDashboardConfig', () => {
       JSON.stringify({
         scrollers: [{ id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20, rows: 1 }, retired],
         shelfLayout: 'wide',
+        defaultsVersion: 2,
       }),
     )
     const { useDashboardConfig } = await import('../useDashboardConfig')
@@ -229,6 +236,7 @@ describe('useDashboardConfig', () => {
       dashboardShelfConfig: {
         syncAcrossSessions: true,
         shelfLayout: 'wide',
+        defaultsVersion: 2,
         scrollers: [
           retired,
           { id: '2', type: 'random', label: 'Discover', enabled: true, order: 1, limit: 20, rows: 1 },
@@ -243,14 +251,43 @@ describe('useDashboardConfig', () => {
     expect(body.settings.dashboardShelfConfig.scrollers.map((scroller: ScrollerConfig) => scroller.type)).toEqual(['random'])
   })
 
+  it('backfills Completed for older saved layouts once, then keeps later removals', async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        scrollers: [
+          { id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20, rows: 1 },
+          { id: '2', type: 'continue-reading', label: 'Continue Reading', enabled: true, order: 2, limit: 20, rows: 1 },
+        ],
+        shelfLayout: 'wide',
+      }),
+    )
+
+    const { DASHBOARD_DEFAULTS_VERSION, useDashboardConfig } = await import('../useDashboardConfig')
+    const { scrollers, saveScrollers } = useDashboardConfig()
+
+    expect(scrollers.value.map((scroller) => scroller.type)).toContain('completed')
+    expect(storedConfig().defaultsVersion).toBe(DASHBOARD_DEFAULTS_VERSION)
+
+    const withoutCompleted = scrollers.value.filter((scroller) => scroller.type !== 'completed')
+    saveScrollers(withoutCompleted)
+
+    expect(scrollers.value.map((scroller) => scroller.type)).not.toContain('completed')
+    expect(storedConfig().scrollers.map((scroller) => scroller.type)).not.toContain('completed')
+  })
+
   it('prunes shelves that reference deleted smart scopes', async () => {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify([
-        { id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20 },
-        { id: '2', type: 'smart-scope', label: 'Unread', enabled: true, order: 2, limit: 20, smartScopeId: 41 },
-        { id: '3', type: 'smart-scope', label: 'Favorites', enabled: true, order: 3, limit: 20, smartScopeId: 42 },
-      ]),
+      JSON.stringify({
+        scrollers: [
+          { id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20 },
+          { id: '2', type: 'smart-scope', label: 'Unread', enabled: true, order: 2, limit: 20, smartScopeId: 41 },
+          { id: '3', type: 'smart-scope', label: 'Favorites', enabled: true, order: 3, limit: 20, smartScopeId: 42 },
+        ],
+        shelfLayout: 'wide',
+        defaultsVersion: 2,
+      }),
     )
 
     const { useDashboardConfig } = await import('../useDashboardConfig')
@@ -263,7 +300,7 @@ describe('useDashboardConfig', () => {
       { id: '3', type: 'smart-scope', label: 'Favorites', enabled: true, order: 2, limit: 20, rows: 1, smartScopeId: 42 },
     ])
 
-    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: 'wide' })
+    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: 'wide', defaultsVersion: 2 })
   })
 
   it('falls back to defaults when stored JSON is malformed', async () => {
@@ -305,7 +342,7 @@ describe('useDashboardConfig', () => {
       { id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20, rows: 1 },
       { id: '17', type: 'smart-scope', label: 'Smart Scope', enabled: true, order: 2, limit: 20, rows: 1, smartScopeId: 23 },
     ])
-    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: 'wide' })
+    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: 'wide', defaultsVersion: 2 })
 
     reset()
 
@@ -349,7 +386,11 @@ describe('useDashboardConfig', () => {
     saveShelfSettings(scrollers.value, SHELF_LAYOUT.TWO_COLUMNS)
 
     expect(shelfLayout.value).toBe(SHELF_LAYOUT.TWO_COLUMNS)
-    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: SHELF_LAYOUT.TWO_COLUMNS })
+    expect(storedConfig()).toEqual({
+      scrollers: scrollers.value,
+      shelfLayout: SHELF_LAYOUT.TWO_COLUMNS,
+      defaultsVersion: 2,
+    })
   })
 
   it('normalizes an unknown stored shelf layout to wide rows', async () => {
@@ -416,7 +457,7 @@ describe('useDashboardConfig', () => {
     const { DEFAULT_SCROLLERS, useDashboardConfig } = await import('../useDashboardConfig')
     const { scrollers, addScroller } = useDashboardConfig()
 
-    expect(DEFAULT_SCROLLERS.map((scroller) => scroller.rows)).toEqual([1, 1, 1, 1, 1, 1])
+    expect(DEFAULT_SCROLLERS.map((scroller) => scroller.rows)).toEqual([1, 1, 1, 1, 1, 1, 1])
 
     addScroller('random')
 
@@ -467,10 +508,14 @@ describe('useDashboardConfig', () => {
   it('does not rewrite storage when smart scope prune keeps the same scrollers', async () => {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify([
-        { id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20 },
-        { id: '2', type: 'smart-scope', label: 'Unread', enabled: true, order: 2, limit: 20, smartScopeId: 42 },
-      ]),
+      JSON.stringify({
+        scrollers: [
+          { id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20 },
+          { id: '2', type: 'smart-scope', label: 'Unread', enabled: true, order: 2, limit: 20, smartScopeId: 42 },
+        ],
+        shelfLayout: 'wide',
+        defaultsVersion: 2,
+      }),
     )
 
     const { useDashboardConfig } = await import('../useDashboardConfig')

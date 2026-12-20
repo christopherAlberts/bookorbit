@@ -31,11 +31,13 @@ function makeService() {
     findContinueReadingBookIds: vi.fn(),
     findContinueListeningBookIds: vi.fn(),
     findWantToReadBookIds: vi.fn(),
+    findCompletedBookIds: vi.fn(),
     findUpNextInSeriesBookIds: vi.fn(),
     findRandomBookIds: vi.fn(),
     countBooksAddedThisMonth: vi.fn().mockResolvedValue(0),
     countContinueReadingBooks: vi.fn().mockResolvedValue(0),
     countContinueListeningBooks: vi.fn().mockResolvedValue(0),
+    countCompletedBooks: vi.fn().mockResolvedValue(0),
     countWantToReadBooks: vi.fn().mockResolvedValue(0),
   };
   const bookReadService = {
@@ -222,6 +224,35 @@ describe('DashboardService', () => {
     expect(dashboardRepo.findContinueListeningBookIds).toHaveBeenCalledWith([302, 303], 14, 50, EMPTY_CONTENT_FILTER_RULES, {});
     expect(bookReadService.findCardsByBookIds).toHaveBeenCalledWith([6], 14);
     expect(result.books.map((card) => card.id)).toEqual([6]);
+  });
+
+  it('routes completed requests through accessible libraries and preserves response order', async () => {
+    const { service, dashboardRepo, bookReadService, libraryService } = makeService();
+    const user = makeUser({ id: 21 });
+    // Password-protected libraries are already excluded by findAccessibleLibraryIds when locked.
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
+    dashboardRepo.findCompletedBookIds.mockResolvedValue([31, 22]);
+    dashboardRepo.countCompletedBooks.mockResolvedValue(9);
+    bookReadService.findCardsByBookIds.mockResolvedValue(makeFindCardsResult([22, 31]));
+
+    const result = await service.getScroller(ScrollerType.COMPLETED, user, 7);
+
+    expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+    expect(dashboardRepo.findCompletedBookIds).toHaveBeenCalledWith([404], 21, 7, EMPTY_CONTENT_FILTER_RULES, {});
+    expect(dashboardRepo.countCompletedBooks).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
+    expect(result.books.map((card) => card.id)).toEqual([31, 22]);
+    expect(result.total).toBe(9);
+  });
+
+  it('returns no completed books when every library is inaccessible (for example all locked)', async () => {
+    const { service, dashboardRepo, libraryService } = makeService();
+    const user = makeUser({ id: 8 });
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([]);
+
+    const result = await service.getScroller(ScrollerType.COMPLETED, user, 12);
+
+    expect(dashboardRepo.findCompletedBookIds).not.toHaveBeenCalled();
+    expect(result).toEqual({ books: [], total: 0 });
   });
 
   it('routes want-to-read requests to repository and preserves response order', async () => {

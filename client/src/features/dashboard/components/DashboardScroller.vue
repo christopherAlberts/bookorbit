@@ -2,7 +2,19 @@
 import { computed, ref, useAttrs } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { breakpointsTailwind, useBreakpoints } from '@vueuse/core'
-import { Aperture, BookMarked, BookmarkPlus, ChevronLeft, ChevronRight, Headphones, ListOrdered, RefreshCw, Shuffle, Sparkles } from '@lucide/vue'
+import {
+  Aperture,
+  BookCheck,
+  BookMarked,
+  BookmarkPlus,
+  ChevronLeft,
+  ChevronRight,
+  Headphones,
+  ListOrdered,
+  RefreshCw,
+  Shuffle,
+  Sparkles,
+} from '@lucide/vue'
 
 import type { BookCard, ConcreteBookMediaKind, CoverAspectRatio, ScrollerType } from '@bookorbit/types'
 import BookCoverCard from '@/features/book/components/BookCoverCard.vue'
@@ -53,6 +65,7 @@ function scrollBy(delta: number) {
 const typeIcon = computed(() => {
   if (props.type === 'continue-reading') return BookMarked
   if (props.type === 'continue-listening') return Headphones
+  if (props.type === 'completed') return BookCheck
   if (props.type === 'want-to-read') return BookmarkPlus
   if (props.type === 'up-next-in-series') return ListOrdered
   if (props.type === 'recently-added') return Sparkles
@@ -174,6 +187,7 @@ function coverAnimationDelay(index: number): string {
       <p class="text-sm text-muted-foreground">
         <template v-if="type === 'continue-reading'">{{ t('dashboard.scroller.empty.continueReading') }}</template>
         <template v-else-if="type === 'continue-listening'">{{ t('dashboard.scroller.empty.continueListening') }}</template>
+        <template v-else-if="type === 'completed'">{{ t('dashboard.scroller.empty.completed') }}</template>
         <template v-else-if="type === 'want-to-read'">{{ t('dashboard.scroller.empty.wantToRead') }}</template>
         <template v-else-if="type === 'up-next-in-series'">{{ t('dashboard.scroller.empty.upNextInSeries') }}</template>
         <template v-else-if="type === 'recently-added'">{{ t('dashboard.scroller.empty.recentlyAdded') }}</template>
