@@ -21,6 +21,7 @@ import {
   RotateCw,
   Settings,
   Trash2,
+  Undo2,
   Volume1,
   Volume2,
   VolumeX,
@@ -37,6 +38,7 @@ import { useAudioProgress } from './composables/useAudioProgress'
 import { useAudioQueue } from './composables/useAudioQueue'
 import { useAudioSettings } from './composables/useAudioSettings'
 import { useAudioBookmarks, type AudioBookmark } from './composables/useAudioBookmarks'
+import { useSeekHistory } from './composables/useSeekHistory'
 import { useReadingSession } from '../shared/composables/useReadingSession'
 import { useFullscreen } from '../shared/composables/useFullscreen'
 
@@ -174,6 +176,12 @@ const settings = useAudioSettings(
 // ── Bookmarks ─────────────────────────────────────────────────────────────────
 
 const audioBookmarks = useAudioBookmarks(props.bookId)
+
+// ── Seek history (undo accidental scrubs / jumps) ─────────────────────────────
+
+const seekHistory = useSeekHistory(props.bookId)
+const canUndoSeek = seekHistory.canUndo
+let recordingSeek = false
 
 // ── Reading session ───────────────────────────────────────────────────────────
 
@@ -376,9 +384,33 @@ function spawnSkipBubble(btnEl: HTMLButtonElement | null, label: string) {
   }, 700)
 }
 
+function recordCurrentPositionForUndo(toAbsoluteSeconds: number) {
+  const assetId = audioFiles.value[currentFileIndex.value]?.assetId
+  if (!assetId) return
+  seekHistory.recordBeforeSeek({
+    fromAbsoluteSeconds: absolutePositionSeconds.value,
+    toAbsoluteSeconds,
+    assetId,
+    positionInFile: currentPosition.value,
+    chapterTitle: currentChapter.value?.title ?? null,
+  })
+}
+
+function persistSeekProgress(assetId: string | undefined, positionSeconds: number) {
+  if (!assetId || !trackingEnabled.value) return
+  progress.update(assetId, positionSeconds)
+  progress.flush()
+}
+
 function prevTrack() {
-  if (!queue) return
+  if (!queue || currentFileIndex.value === 0) return
   const wasPlaying = isPlaying.value
+  // Adjacent-file jumps always land at 0:00 of the previous file.
+  let priorAbsolute = 0
+  for (let i = 0; i < currentFileIndex.value - 1; i++) {
+    priorAbsolute += (audioFiles.value[i]!.durationMs ?? 0) / 1000
+  }
+  recordCurrentPositionForUndo(priorAbsolute)
   progress.flush()
   queue.prevFile()
   if (wasPlaying) {
@@ -386,12 +418,18 @@ function prevTrack() {
     isPlaying.value = true
   }
   syncRefs()
+  persistSeekProgress(audioFiles.value[queue.currentIndex.value]?.assetId, queue.position())
   session.onActivity()
 }
 
 function nextTrack() {
-  if (!queue) return
+  if (!queue || currentFileIndex.value >= audioFiles.value.length - 1) return
   const wasPlaying = isPlaying.value
+  let nextAbsolute = 0
+  for (let i = 0; i <= currentFileIndex.value; i++) {
+    nextAbsolute += (audioFiles.value[i]!.durationMs ?? 0) / 1000
+  }
+  recordCurrentPositionForUndo(nextAbsolute)
   progress.flush()
   queue.nextFile()
   if (wasPlaying) {
@@ -399,6 +437,7 @@ function nextTrack() {
     isPlaying.value = true
   }
   syncRefs()
+  persistSeekProgress(audioFiles.value[queue.currentIndex.value]?.assetId, queue.position())
   session.onActivity()
 }
 
@@ -435,6 +474,9 @@ function seekToAbsoluteSeconds(absoluteSecs: number, closeSheet = false) {
   const result = fileAndOffsetForSeconds(absoluteSecs)
   if (!result) return
   const { fileIndex, posInFile } = result
+  if (!recordingSeek) {
+    recordCurrentPositionForUndo(absoluteSecs)
+  }
   const wasPlaying = isPlaying.value
   if (fileIndex !== queue.currentIndex.value) {
     queue.activateIndex(fileIndex, posInFile)
@@ -447,8 +489,30 @@ function seekToAbsoluteSeconds(absoluteSecs: number, closeSheet = false) {
   }
   currentPosition.value = posInFile
   currentFileIndex.value = fileIndex
+  persistSeekProgress(audioFiles.value[fileIndex]?.assetId, posInFile)
   if (closeSheet) showChapters.value = false
   session.onActivity()
+}
+
+function undoLastSeek() {
+  if (!queue || !canUndoSeek.value) return
+  const currentAssetId = audioFiles.value[currentFileIndex.value]?.assetId
+  const swapWith = currentAssetId
+    ? {
+        absoluteSeconds: absolutePositionSeconds.value,
+        assetId: currentAssetId,
+        positionInFile: currentPosition.value,
+        chapterTitle: currentChapter.value?.title ?? null,
+      }
+    : undefined
+  const previous = seekHistory.pop(swapWith)
+  if (!previous) return
+  recordingSeek = true
+  try {
+    seekToAbsoluteSeconds(previous.absoluteSeconds)
+  } finally {
+    recordingSeek = false
+  }
 }
 
 function handleVolumeChange(event: Event) {
@@ -639,11 +703,23 @@ function handleScrubberPointerMove(e: PointerEvent) {
 }
 
 function handleScrubberPointerUp(e: PointerEvent) {
-  if (!isDragging.value || !scrubberEl.value || !totalBookDuration.value) return
+  if (!isDragging.value) return
   isDragging.value = false
+  if (!scrubberEl.value || !totalBookDuration.value) {
+    dragPositionPct.value = null
+    scrubberHoverSeconds.value = null
+    return
+  }
   const pct = computeScrubberPct(e.clientX)
   dragPositionPct.value = null
   seekToAbsoluteSeconds(pct * totalBookDuration.value)
+}
+
+function handleScrubberPointerCancel() {
+  if (!isDragging.value) return
+  isDragging.value = false
+  dragPositionPct.value = null
+  scrubberHoverSeconds.value = null
 }
 
 function handleScrubberLeave() {
@@ -775,6 +851,12 @@ function formatTime(seconds: number): string {
   if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
   return `${m}:${String(s).padStart(2, '0')}`
 }
+
+const undoSeekLabel = computed(() => {
+  const entry = seekHistory.lastEntry.value
+  if (!entry) return ''
+  return t('reader.audiobook.undoSeekTo', { time: formatTime(entry.absoluteSeconds) })
+})
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 
@@ -957,6 +1039,7 @@ onMounted(async () => {
               @pointerdown="handleScrubberPointerDown"
               @pointermove="handleScrubberPointerMove"
               @pointerup="handleScrubberPointerUp"
+              @pointercancel="handleScrubberPointerCancel"
               @pointerleave="handleScrubberLeave"
             >
               <!-- Hover tooltip -->
@@ -1001,6 +1084,18 @@ onMounted(async () => {
             <div class="flex justify-between text-xs text-white/45 -mt-1 tabular-nums">
               <span>{{ formatTime(absolutePositionSeconds) }}</span>
               <span>-{{ formatTime(Math.max(0, totalBookDuration - absolutePositionSeconds)) }}</span>
+            </div>
+            <div v-if="canUndoSeek" class="flex justify-center mt-2">
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-full text-xs font-medium text-white/85 bg-white/10 hover:bg-white/15 active:bg-white/20 transition-colors"
+                :title="undoSeekLabel"
+                :aria-label="undoSeekLabel"
+                @click="undoLastSeek"
+              >
+                <Undo2 class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span class="tabular-nums">{{ undoSeekLabel }}</span>
+              </button>
             </div>
           </div>
 

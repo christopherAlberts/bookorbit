@@ -220,4 +220,33 @@ describe('useAudioQueue media error recovery', () => {
     expect(mocks.howls).toHaveLength(2)
     expect(queue.loadError.value).toBeNull()
   })
+
+  it('does not clamp seeks to 0 when live and file durations are still unknown', () => {
+    const unknownDuration = { assetId: 'aud_unknown', format: 'mp3', durationMs: 0 }
+    const queue = useAudioQueue(7, [unknownDuration], vi.fn())
+    queue.goToAsset(unknownDuration.assetId, 0)
+    const howl = mocks.howls[0]!
+    howl.stateValue = 'loaded'
+    howl.duration = () => 0
+    queue.duration.value = 0
+
+    queue.seek(143)
+
+    expect(howl.position).toBe(143)
+    expect(queue.position()).toBe(143)
+  })
+
+  it('keeps the last known position while a seek is still pending load', () => {
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 120)
+    const howl = mocks.howls[0]!
+    howl.stateValue = 'loading'
+    howl.position = 0
+
+    queue.seek(200)
+    expect(queue.position()).toBe(200)
+
+    howl.position = 0
+    expect(queue.position()).toBe(200)
+  })
 })

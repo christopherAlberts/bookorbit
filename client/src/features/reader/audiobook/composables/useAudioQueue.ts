@@ -197,7 +197,10 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     if (!h) return
     const fileDurationMs = files[currentIndex.value]?.durationMs
     const fileDur = fileDurationMs === null || fileDurationMs === undefined ? null : fileDurationMs / 1000
-    const upper = duration.value || (fileDur != null ? fileDur : Infinity)
+    // Treat 0 as unknown so a not-yet-ready Howl duration cannot clamp every seek to 0:00.
+    const liveDuration = duration.value > 0 ? duration.value : null
+    const knownFileDuration = fileDur != null && fileDur > 0 ? fileDur : null
+    const upper = liveDuration ?? knownFileDuration ?? Infinity
     const s = Math.max(0, Math.min(seconds, upper))
     if (h.state() === 'loaded') {
       h.seek(s)
@@ -209,9 +212,9 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   }
 
   function position(): number {
-    if (loadError.value || recoveryPending) return currentPosition.value
+    if (loadError.value || recoveryPending || pendingSeek !== null) return currentPosition.value
     const h = currentHowl()
-    if (!h) return currentPosition.value
+    if (!h || h.state() !== 'loaded') return currentPosition.value
     const p = h.seek()
     if (typeof p === 'number' && Number.isFinite(p)) currentPosition.value = p
     return currentPosition.value
