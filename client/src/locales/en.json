@@ -16510,7 +16510,9 @@
       "noBookmarksHint": "Tap the bookmark icon at the top to save your current position.",
       "playerSettings": "Player settings",
       "skipBack": "Skip back",
-      "skipForward": "Skip forward"
+      "skipForward": "Skip forward",
+      "undoSeek": "Undo seek",
+      "undoSeekTo": "Back to {time}"
     },
     "sheet": {
       "expand": "Expand panel",
