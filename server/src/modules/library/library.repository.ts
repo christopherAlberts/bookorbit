@@ -48,6 +48,7 @@ export class LibraryRepository {
         displayOrder: libraries.displayOrder,
         coverAspectRatio: libraries.coverAspectRatio,
         readOnly: libraries.readOnly,
+        passwordProtected: libraries.passwordProtected,
         watch: libraries.watch,
         autoScanCronExpression: libraries.autoScanCronExpression,
         organizationMode: libraries.organizationMode,
@@ -77,6 +78,15 @@ export class LibraryRepository {
 
   findById(id: number) {
     return this.db.select().from(libraries).where(eq(libraries.id, id)).limit(1);
+  }
+
+  async isPasswordProtected(libraryId: number): Promise<boolean> {
+    const [row] = await this.db
+      .select({ passwordProtected: libraries.passwordProtected })
+      .from(libraries)
+      .where(eq(libraries.id, libraryId))
+      .limit(1);
+    return row?.passwordProtected === true;
   }
 
   findByIds(ids: number[]) {

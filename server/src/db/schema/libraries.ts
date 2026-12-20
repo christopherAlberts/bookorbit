@@ -89,6 +89,9 @@ export const libraries = pgTable(
     pollInterval: integer('poll_interval_seconds').default(300),
 
     koreaderHashRevision: bigint('koreader_hash_revision', { mode: 'number' }).notNull().default(0),
+
+    passwordProtected: boolean('password_protected').notNull().default(false),
+
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .defaultNow()

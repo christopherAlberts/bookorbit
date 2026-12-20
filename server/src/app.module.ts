@@ -31,6 +31,7 @@ import { LibraryScopeModule } from './common/library-scope/library-scope.module'
 import { SeriesIdentityModule } from './common/series-identity.module';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { MergedBookAliasInterceptor } from './common/interceptors/merged-book-alias.interceptor';
+import { PrivateLibraryUnlockInterceptor } from './common/interceptors/private-library-unlock.interceptor';
 import { GLOBAL_GUARDS } from './common/guards/global-guards';
 import { DbModule } from './db/db.module';
 import { AnnotationModule } from './modules/annotation/annotation.module';
@@ -261,6 +262,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
   providers: [
     // Before the audit interceptor, so an audited route records the book the request now lands on.
     { provide: APP_INTERCEPTOR, useClass: MergedBookAliasInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: PrivateLibraryUnlockInterceptor },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     ...GLOBAL_GUARDS.map((useClass) => ({ provide: APP_GUARD, useClass })),
   ],

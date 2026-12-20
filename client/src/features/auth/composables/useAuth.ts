@@ -21,6 +21,7 @@ import { disconnectJobsSocket } from '@/features/jobs/lib/jobs-socket'
 import { disconnectScanSocket } from '@/features/scanner/composables/useScanProgress'
 import { resetWhatsNew } from '@/features/whats-new/composables/useWhatsNew'
 import { resetLibraries } from '@/features/library/composables/useLibraries'
+import { resetPrivateLibraryUnlock } from '@/features/auth/composables/usePrivateLibraryUnlock'
 import { resetSmartScopes } from '@/features/smart-scope/composables/useSmartScopes'
 import { resetCollections } from '@/features/collection/composables/useCollections'
 import { resetBrowseCounts } from '@/composables/useBrowseCounts'
@@ -77,6 +78,7 @@ function clearAuth() {
   resetBrowseCounts()
   resetBookRequestSummary()
   clearReleaseSearchCache()
+  resetPrivateLibraryUnlock()
   user.value = null
   setAccessToken(null)
   disconnectAuthorEnrichmentSocket()

@@ -88,6 +88,16 @@ export class LibraryService {
     await this.libraryScope.assertLevel(user, libraryId, required);
   }
 
+  async isLibraryPasswordProtected(libraryId: number): Promise<boolean> {
+    return this.libraryRepo.isPasswordProtected(libraryId);
+  }
+
+  async canAccessPasswordProtectedLibrary(user: LibraryScopeSubject, libraryId: number): Promise<boolean> {
+    const isProtected = await this.isLibraryPasswordProtected(libraryId);
+    if (!isProtected) return true;
+    return user.privateLibrariesUnlocked === true;
+  }
+
   async findAll(user: RequestUser) {
     const librariesForUser = await this.findLibrariesForUser(user);
     const folders = await this.libraryRepo.findFoldersByLibraryIds(librariesForUser.map((library) => library.id));
@@ -119,8 +129,8 @@ export class LibraryService {
     return new Set(rows.map(({ id }) => id));
   }
 
-  async findAccessibleLibraryIds(user: RequestUser): Promise<number[]> {
-    return this.libraryScope.visibleIds(user);
+  async findAccessibleLibraryIds(user: RequestUser, excludePasswordProtected = true): Promise<number[]> {
+    return this.libraryScope.visibleIds(user, excludePasswordProtected);
   }
 
   async findEditableLibraryIds(user: RequestUser): Promise<number[]> {
@@ -214,6 +224,7 @@ export class LibraryService {
       fileWriteReadAlongEnabled: dto.fileWriteReadAlongEnabled ?? false,
       fileWriteReadAlongMaxFileSizeMb: dto.fileWriteReadAlongMaxFileSizeMb ?? 1000,
       fileRenameEnabled: dto.fileRenameEnabled ?? false,
+      passwordProtected: dto.passwordProtected ?? false,
     });
 
     const folders = await this.libraryRepo.insertFolders(folderPaths.map((path) => ({ libraryId: library.id, path })));

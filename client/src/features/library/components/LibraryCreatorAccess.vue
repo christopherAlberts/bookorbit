@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw, ShieldCheck, TriangleAlert, UserPlus, X } from '@lucide/vue'
+import { Lock, RefreshCw, ShieldCheck, TriangleAlert, UserPlus, X } from '@lucide/vue'
 import type { AccessLevel } from '@bookorbit/types'
 import { formatList } from '@/i18n/formatters'
 import { LIBRARY_ACCESS_KEY } from '../composables/useLibraryAccess'
 import LibraryCreatorCard from './LibraryCreatorCard.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 
 const { t } = useI18n()
 
 const props = defineProps<{
   libraryId: number | null
+  passwordProtected?: boolean
+}>()
+
+const emit = defineEmits<{
+  'update:passwordProtected': [value: boolean]
 }>()
 
 const access = inject(LIBRARY_ACCESS_KEY)
@@ -84,6 +90,10 @@ function retryFailed() {
   void applyPending()
 }
 
+function handlePasswordProtectedUpdate(value: boolean) {
+  emit('update:passwordProtected', value)
+}
+
 onMounted(() => {
   if (!loaded.value && !loading.value) void load()
 })
@@ -91,6 +101,24 @@ onMounted(() => {
 
 <template>
   <div class="flex flex-col gap-3">
+    <LibraryCreatorCard :label="t('library.creator.access.passwordProtection.title')">
+      <div class="flex items-center justify-between gap-4 px-4 py-4">
+        <div class="flex min-w-0 max-w-2xl items-start gap-2.5">
+          <Lock :size="16" class="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div class="min-w-0">
+            <p class="text-sm font-medium text-foreground">{{ t('library.creator.access.passwordProtection.label') }}</p>
+            <p class="mt-0.5 text-xs text-muted-foreground">{{ t('library.creator.access.passwordProtection.hint') }}</p>
+          </div>
+        </div>
+        <ToggleSwitch
+          :model-value="props.passwordProtected ?? false"
+          :aria-label="t('library.creator.access.passwordProtection.label')"
+          class="shrink-0"
+          @update:model-value="handlePasswordProtectedUpdate"
+        />
+      </div>
+    </LibraryCreatorCard>
+
     <div v-if="failedGrants.length > 0" role="alert" class="flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-3">
       <TriangleAlert :size="16" class="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
       <div class="min-w-0 flex-1">

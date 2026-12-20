@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, toRef, useId, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight, GripVertical, Search, X } from '@lucide/vue'
+import { ArrowRight, GripVertical, Lock, Search, X } from '@lucide/vue'
 import { VueDraggable } from 'vue-draggable-plus'
 import { SIDEBAR_DEFAULT_CAP, type SidebarCap, type SidebarCappedSectionId } from '@bookorbit/types'
 import { SidebarGroup, SidebarGroupContent, SidebarMenu } from '@/components/ui/sidebar'
@@ -20,6 +20,7 @@ export interface SidebarEntity extends CountableEntity {
   displayOrder: number
   name: string
   icon?: string | null
+  passwordProtected?: boolean
 }
 
 const props = withDefaults(
@@ -256,6 +257,12 @@ function onGripBlur(id: number) {
               @navigate="handleNavigate"
             >
               <template #badge>
+                <Lock
+                  v-if="item.passwordProtected"
+                  :size="13"
+                  :aria-label="t('components.sidebar.passwordProtected')"
+                  class="me-1 shrink-0 text-muted-foreground"
+                />
                 <SidebarBadge v-if="activityOf(item)" variant="progress">{{ activityOf(item)?.pct }}%</SidebarBadge>
                 <SidebarBadge v-else-if="entityCount(item) !== null">{{ formatCompactNumber(entityCount(item) ?? 0) }}</SidebarBadge>
               </template>

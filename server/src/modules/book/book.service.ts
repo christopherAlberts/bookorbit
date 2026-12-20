@@ -681,6 +681,9 @@ export class BookService {
       if (error instanceof ForbiddenException) return false;
       throw error;
     }
+    if (!(await this.libraryService.canAccessPasswordProtectedLibrary(user, libraryId))) {
+      return false;
+    }
     if (!this.isSuperuser(user) && user.contentFilters) {
       return this.checkBookPassesContentFilters(bookId, user.contentFilters);
     }
@@ -714,6 +717,9 @@ export class BookService {
     const file = await this.bookRepo.findFileById(fileId);
     if (!file) throw new NotFoundException(`No file with id ${fileId}`);
     await this.libraryService.verifyAccess(user, file.libraryId);
+    if (!(await this.libraryService.canAccessPasswordProtectedLibrary(user, file.libraryId))) {
+      throw new NotFoundException(`No file with id ${fileId}`);
+    }
 
     if (!this.isSuperuser(user) && user.contentFilters) {
       const passes = await this.checkBookPassesContentFilters(file.bookId, user.contentFilters);
@@ -732,7 +738,7 @@ export class BookService {
       return dto.bookIds;
     }
     if (dto.query) {
-      let accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      let accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user, true);
       const timeZone = this.resolveUserTimeZone(user);
       if (dto.query.libraryId !== undefined) {
         if (!accessibleLibraryIds.includes(dto.query.libraryId)) {
@@ -854,7 +860,7 @@ export class BookService {
     queryMeta?: MetadataExportContextMeta['query'];
   }> {
     if (dto.query) {
-      let accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      let accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user, true);
       const timeZone = this.resolveUserTimeZone(user);
       if (dto.query.libraryId !== undefined) {
         if (!accessibleLibraryIds.includes(dto.query.libraryId)) {
@@ -927,7 +933,7 @@ export class BookService {
     scope: MetadataExportSelectionScope;
   }> {
     if (dto.query) {
-      let accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      let accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user, true);
       const timeZone = this.resolveUserTimeZone(user);
       if (dto.query.libraryId !== undefined) {
         if (!accessibleLibraryIds.includes(dto.query.libraryId)) {
@@ -1313,7 +1319,7 @@ export class BookService {
 
   async globalQuery(user: RequestUser, query: BookQuery): Promise<BooksPage> {
     this.assertPaginationWindow(query.pagination.page, query.pagination.size);
-    const accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+    const accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user, true);
     const timeZone = this.resolveUserTimeZone(user);
     const where = this.queryBuilder.buildWhere(query.filter, {
       accessibleLibraryIds,
@@ -1327,7 +1333,7 @@ export class BookService {
 
   /** Every book this user may see: their libraries and, unless a superuser, their content filters. */
   async accessibleBooksWhere(user: RequestUser): Promise<SQL | undefined> {
-    const accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+    const accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user, true);
     return this.queryBuilder.buildWhere(undefined, {
       accessibleLibraryIds,
       userId: user.id,
@@ -2651,9 +2657,7 @@ export class BookService {
   }
 
   async saveAudioProgress(userId: number, bookId: number, dto: UpsertAudioProgressDto, user: RequestUser) {
-    const libraryId = await this.bookRepo.findLibraryIdByBookId(bookId);
-    if (libraryId === null) throw new NotFoundException(`Book ${bookId} not found`);
-    await this.libraryService.verifyAccess(user, libraryId);
+    await this.verifyBookAccess(bookId, user);
     const currentFile = await this.verifyFileAccess(dto.currentFileId, user);
     if (currentFile.bookId !== bookId) {
       throw new BadRequestException(`currentFileId ${dto.currentFileId} does not belong to book ${bookId}`);
