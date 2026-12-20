@@ -8,6 +8,8 @@ import { normalizeShelfRows } from '../lib/shelf-rows'
 
 const STORAGE_KEY = 'bookorbit:dashboard:config'
 const MAX_SCROLLERS = 8
+/** Bump when a new built-in shelf should appear for existing saved layouts. */
+export const DASHBOARD_DEFAULTS_VERSION = 2
 
 export const SHELF_LAYOUT = {
   WIDE: 'wide',
@@ -19,6 +21,7 @@ export type { DashboardShelfLayout } from '@bookorbit/types'
 interface StoredDashboardConfig {
   scrollers: ScrollerConfig[]
   shelfLayout: DashboardShelfLayout
+  defaultsVersion: number
 }
 
 export const DEFAULT_SCROLLERS: ScrollerConfig[] = [
@@ -26,8 +29,9 @@ export const DEFAULT_SCROLLERS: ScrollerConfig[] = [
   { id: '3', type: 'random', label: 'Discover Something New', enabled: true, order: 2, limit: 20, rows: 1 },
   { id: '1', type: 'continue-reading', label: 'Continue Reading', enabled: true, order: 3, limit: 20, rows: 1 },
   { id: '5', type: 'continue-listening', label: 'Continue Listening', enabled: true, order: 4, limit: 20, rows: 1 },
-  { id: '6', type: 'want-to-read', label: 'Want to Read', enabled: false, order: 5, limit: 20, rows: 1 },
-  { id: '4', type: 'up-next-in-series', label: 'Up Next in Series', enabled: false, order: 6, limit: 20, rows: 1 },
+  { id: '7', type: 'completed', label: 'Completed', enabled: true, order: 5, limit: 20, rows: 1 },
+  { id: '6', type: 'want-to-read', label: 'Want to Read', enabled: false, order: 6, limit: 20, rows: 1 },
+  { id: '4', type: 'up-next-in-series', label: 'Up Next in Series', enabled: false, order: 7, limit: 20, rows: 1 },
 ]
 
 // Persisted-only. Shelf headings and the type selector resolve their text from the active
@@ -35,6 +39,7 @@ export const DEFAULT_SCROLLERS: ScrollerConfig[] = [
 export const SCROLLER_LABELS: Record<ScrollerType, string> = {
   'continue-reading': 'Continue Reading',
   'continue-listening': 'Continue Listening',
+  completed: 'Completed',
   'want-to-read': 'Want to Read',
   'up-next-in-series': 'Up Next in Series',
   'recently-added': 'Recently Added',
@@ -59,6 +64,15 @@ function parseStoredScrollers(value: unknown): unknown[] | null {
 
 function normalizeShelfLayout(value: unknown): DashboardShelfLayout {
   return value === SHELF_LAYOUT.TWO_COLUMNS ? SHELF_LAYOUT.TWO_COLUMNS : SHELF_LAYOUT.WIDE
+}
+
+function normalizeDefaultsVersion(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.floor(value)
+  if (typeof value === 'string') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed)
+  }
+  return 0
 }
 
 function normalizeBoolean(value: unknown, fallback: boolean): boolean {
@@ -114,7 +128,23 @@ function normalizeScroller(value: unknown, index: number): ScrollerConfig | null
   }
 }
 
-function normalizeScrollers(value: unknown): ScrollerConfig[] {
+function appendMissingDefaultScrollers(normalized: ScrollerConfig[]): ScrollerConfig[] {
+  const seenTypes = new Set(normalized.map((scroller) => scroller.type))
+  const maxId = Math.max(0, ...normalized.map((entry) => Number(entry.id)).filter((id) => Number.isFinite(id)))
+  const missing = DEFAULT_SCROLLERS.filter((scroller) => !seenTypes.has(scroller.type)).map((scroller, index) => ({
+    id: String(maxId + index + 1),
+    type: scroller.type,
+    label: SCROLLER_LABELS[scroller.type],
+    enabled: scroller.enabled,
+    order: normalized.length + index + 1,
+    limit: scroller.limit,
+    rows: scroller.rows,
+  }))
+
+  return [...normalized, ...missing].slice(0, MAX_SCROLLERS).map((scroller, index) => ({ ...scroller, order: index + 1 }))
+}
+
+function normalizeScrollers(value: unknown, defaultsVersion = DASHBOARD_DEFAULTS_VERSION): ScrollerConfig[] {
   const storedScrollers = parseStoredScrollers(value)
   if (!storedScrollers) return cloneDefaultScrollers()
 
@@ -124,23 +154,34 @@ function normalizeScrollers(value: unknown): ScrollerConfig[] {
     .slice(0, MAX_SCROLLERS)
     .map((scroller, index) => ({ ...scroller, order: index + 1 }))
 
-  return normalized.length > 0 ? normalized : cloneDefaultScrollers()
+  if (normalized.length === 0) return cloneDefaultScrollers()
+
+  // Only backfill missing built-in shelves when the saved layout is older than the current
+  // defaults. After that, removals in Customize stay removed.
+  if (defaultsVersion < DASHBOARD_DEFAULTS_VERSION) {
+    return appendMissingDefaultScrollers(normalized)
+  }
+
+  return normalized
 }
 
 function loadConfig(): StoredDashboardConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { scrollers: cloneDefaultScrollers(), shelfLayout: SHELF_LAYOUT.WIDE }
+    if (!raw) return { scrollers: cloneDefaultScrollers(), shelfLayout: SHELF_LAYOUT.WIDE, defaultsVersion: DASHBOARD_DEFAULTS_VERSION }
 
     const parsed: unknown = JSON.parse(raw)
-    const shelfLayout =
-      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? normalizeShelfLayout((parsed as { shelfLayout?: unknown }).shelfLayout)
-        : SHELF_LAYOUT.WIDE
+    const object = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null
+    const shelfLayout = object ? normalizeShelfLayout(object.shelfLayout) : SHELF_LAYOUT.WIDE
+    const defaultsVersion = object ? normalizeDefaultsVersion(object.defaultsVersion) : 0
 
-    return { scrollers: normalizeScrollers(parsed), shelfLayout }
+    return {
+      scrollers: normalizeScrollers(parsed, defaultsVersion),
+      shelfLayout,
+      defaultsVersion: DASHBOARD_DEFAULTS_VERSION,
+    }
   } catch {
-    return { scrollers: cloneDefaultScrollers(), shelfLayout: SHELF_LAYOUT.WIDE }
+    return { scrollers: cloneDefaultScrollers(), shelfLayout: SHELF_LAYOUT.WIDE, defaultsVersion: DASHBOARD_DEFAULTS_VERSION }
   }
 }
 
@@ -162,12 +203,39 @@ function areScrollersEqual(left: ScrollerConfig[], right: ScrollerConfig[]): boo
   })
 }
 
+function persistLocalConfig(config: StoredDashboardConfig) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
+}
+
 // Module-level singletons - all callers share the same reactive state
 const initialConfig = loadConfig()
 const scrollers = ref<ScrollerConfig[]>(initialConfig.scrollers)
 const shelfLayout = ref<DashboardShelfLayout>(initialConfig.shelfLayout)
+const defaultsVersion = ref(initialConfig.defaultsVersion)
 let hydratedUserId: number | undefined
 let hydratedFromServer = false
+
+// Persist a migrated layout immediately so the next visit keeps the new shelf and
+// later removals are not undone by re-running the defaults backfill.
+try {
+  const raw = localStorage.getItem(STORAGE_KEY)
+  if (raw) {
+    const parsed: unknown = JSON.parse(raw)
+    const previousVersion =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? normalizeDefaultsVersion((parsed as { defaultsVersion?: unknown }).defaultsVersion)
+        : 0
+    if (previousVersion < DASHBOARD_DEFAULTS_VERSION) {
+      persistLocalConfig({
+        scrollers: initialConfig.scrollers,
+        shelfLayout: initialConfig.shelfLayout,
+        defaultsVersion: DASHBOARD_DEFAULTS_VERSION,
+      })
+    }
+  }
+} catch {
+  // Keep the in-memory migrated config; a later save can rewrite storage.
+}
 
 export function useDashboardConfig() {
   const { user } = useAuth()
@@ -178,12 +246,15 @@ export function useDashboardConfig() {
     () => [user.value?.id, user.value?.settings?.dashboardShelfConfig, isDemoRestrictedAccount.value] as const,
     ([userId, config, demoRestricted]) => {
       if (!demoRestricted && config?.syncAcrossSessions === true) {
-        scrollers.value = normalizeScrollers(config.scrollers)
+        const version = normalizeDefaultsVersion(config.defaultsVersion)
+        scrollers.value = normalizeScrollers(config.scrollers, version)
         shelfLayout.value = normalizeShelfLayout(config.shelfLayout)
+        defaultsVersion.value = DASHBOARD_DEFAULTS_VERSION
       } else if (hydratedUserId !== userId || hydratedFromServer) {
         const local = loadConfig()
         scrollers.value = local.scrollers
         shelfLayout.value = local.shelfLayout
+        defaultsVersion.value = local.defaultsVersion
       }
       hydratedUserId = userId
       hydratedFromServer = !demoRestricted && config?.syncAcrossSessions === true
@@ -192,31 +263,36 @@ export function useDashboardConfig() {
   )
 
   function save() {
-    scrollers.value = normalizeScrollers(scrollers.value)
+    scrollers.value = normalizeScrollers(scrollers.value, defaultsVersion.value)
     shelfLayout.value = normalizeShelfLayout(shelfLayout.value)
+    defaultsVersion.value = DASHBOARD_DEFAULTS_VERSION
     if (syncAcrossSessions.value) return
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        scrollers: scrollers.value,
-        shelfLayout: shelfLayout.value,
-      } satisfies StoredDashboardConfig),
-    )
+    persistLocalConfig({
+      scrollers: scrollers.value,
+      shelfLayout: shelfLayout.value,
+      defaultsVersion: defaultsVersion.value,
+    })
   }
 
   function saveScrollers(newScrollers: ScrollerConfig[]) {
-    scrollers.value = normalizeScrollers(newScrollers)
+    scrollers.value = normalizeScrollers(newScrollers, defaultsVersion.value)
     save()
   }
 
   async function saveShelfSettings(newScrollers: ScrollerConfig[], newShelfLayout: DashboardShelfLayout, sync = syncAcrossSessions.value) {
     sync = sync && !isDemoRestrictedAccount.value
-    const nextScrollers = normalizeScrollers(newScrollers)
+    const nextScrollers = normalizeScrollers(newScrollers, defaultsVersion.value)
     const nextLayout = normalizeShelfLayout(newShelfLayout)
+    defaultsVersion.value = DASHBOARD_DEFAULTS_VERSION
     if (sync || syncAcrossSessions.value) {
       const currentUser = user.value
       if (!currentUser) throw new Error('Sign in to sync dashboard shelves')
-      const config: DashboardShelfConfig = { syncAcrossSessions: sync, scrollers: nextScrollers, shelfLayout: nextLayout }
+      const config: DashboardShelfConfig = {
+        syncAcrossSessions: sync,
+        scrollers: nextScrollers,
+        shelfLayout: nextLayout,
+        defaultsVersion: defaultsVersion.value,
+      }
       const response = await api('/api/v1/users/me/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -232,7 +308,7 @@ export function useDashboardConfig() {
   }
 
   function addScroller(type: ScrollerType) {
-    scrollers.value = normalizeScrollers(scrollers.value)
+    scrollers.value = normalizeScrollers(scrollers.value, defaultsVersion.value)
     if (scrollers.value.length >= MAX_SCROLLERS) return
     const maxId = Math.max(0, ...scrollers.value.map((s) => Number(s.id)))
     scrollers.value.push({
@@ -265,6 +341,7 @@ export function useDashboardConfig() {
   function reset() {
     scrollers.value = cloneDefaultScrollers()
     shelfLayout.value = SHELF_LAYOUT.WIDE
+    defaultsVersion.value = DASHBOARD_DEFAULTS_VERSION
     localStorage.removeItem(STORAGE_KEY)
   }
 

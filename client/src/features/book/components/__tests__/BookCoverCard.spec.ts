@@ -383,6 +383,31 @@ describe('BookCoverCard - present state', () => {
     expect(labels).not.toContain('Read')
   })
 
+  it('shows a completed cover badge for read books even when the read-status overlay is off', () => {
+    cardOverlays.value = ['progress-bar', 'format']
+    const wrapper = mountCard({
+      ...presentBook,
+      readStatus: { status: 'read', source: 'manual', startedAt: null, finishedAt: null, updatedAt: '2026-01-01T00:00:00.000Z' },
+    })
+
+    expect(wrapper.get('[data-testid="completed-cover-badge"]').attributes('aria-label')).toBe('Completed')
+  })
+
+  it('hides the completed cover badge in selection mode', () => {
+    const wrapper = mount(BookCoverCard, {
+      props: {
+        book: {
+          ...presentBook,
+          readStatus: { status: 'read', source: 'manual', startedAt: null, finishedAt: null, updatedAt: '2026-01-01T00:00:00.000Z' },
+        },
+        selectionMode: true,
+      },
+      global: { ...globalStubs, provide: { [COVER_ASPECT_RATIO_KEY as symbol]: ref('2/3') } },
+    })
+
+    expect(wrapper.find('[data-testid="completed-cover-badge"]').exists()).toBe(false)
+  })
+
   it('shows reading progress on the main action of a book under way', () => {
     const wrapper = mountCard({ ...presentBook, readingProgress: 42 })
     const action = wrapper.get('[data-testid="grid-card-primary-action"]')

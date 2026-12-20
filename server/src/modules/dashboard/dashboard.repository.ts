@@ -230,6 +230,43 @@ export class DashboardRepository {
     return audiobooks.unionAll(narrations).as('listening_activity');
   }
 
+  async countCompletedBooks(accessibleLibraryIds: number[], userId: number, contentFilters?: ContentFilterRules): Promise<number> {
+    if (accessibleLibraryIds.length === 0) return 0;
+    const cfClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
+    const rows = await this.db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(books)
+      .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .where(and(inArray(books.libraryId, accessibleLibraryIds), eq(books.status, 'present'), eq(userBookStatus.status, 'read'), ...cfClauses));
+
+    return rows[0]?.value ?? 0;
+  }
+
+  /**
+   * Books and audiobooks marked read for this user, most recently finished first.
+   * `finished_at` leads; books without one fall back to status `updated_at`.
+   */
+  async findCompletedBookIds(
+    accessibleLibraryIds: number[],
+    userId: number,
+    limit: number,
+    contentFilters?: ContentFilterRules,
+    options: ScrollerSelectionOptions = {},
+  ): Promise<number[]> {
+    if (accessibleLibraryIds.length === 0) return [];
+
+    const cfClauses = [...(contentFilters ? buildContentFilterClauses(contentFilters, this.db) : []), ...selectionClauses(options)];
+    const rows = await this.db
+      .select({ id: books.id })
+      .from(books)
+      .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .where(and(inArray(books.libraryId, accessibleLibraryIds), eq(books.status, 'present'), eq(userBookStatus.status, 'read'), ...cfClauses))
+      .orderBy(desc(userBookStatus.finishedAt), desc(userBookStatus.updatedAt), desc(books.id))
+      .limit(limit);
+
+    return rows.map((row) => row.id);
+  }
+
   async countWantToReadBooks(accessibleLibraryIds: number[], userId: number, contentFilters?: ContentFilterRules): Promise<number> {
     if (accessibleLibraryIds.length === 0) return 0;
     const cfClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];

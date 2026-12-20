@@ -7,6 +7,7 @@ import type { RequestUser } from '../../common/types/request-user';
 const READING_SHELF_TYPES: ReadonlySet<ScrollerType> = new Set<ScrollerType>([
   SCROLLER_TYPE.CONTINUE_READING,
   SCROLLER_TYPE.CONTINUE_LISTENING,
+  SCROLLER_TYPE.COMPLETED,
   SCROLLER_TYPE.UP_NEXT_IN_SERIES,
   SCROLLER_TYPE.RANDOM,
 ]);
