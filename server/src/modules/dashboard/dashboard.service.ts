@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 
-import type { BookCard, DashboardScrollerBatchResponse, DashboardScrollerResponse } from '@bookorbit/types';
+import type { BookCard, DashboardCompletedCountResponse, DashboardScrollerBatchResponse, DashboardScrollerResponse } from '@bookorbit/types';
 import type { RequestUser } from '../../common/types/request-user';
 import { mapWithConcurrency } from '../../common/utils/batch.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
@@ -132,6 +132,24 @@ export class DashboardService {
     const [books, total] = await Promise.all([this.loadCardsByIds(bookIds, user.id), this.countScroller(type, user, accessibleLibraryIds)]);
 
     return { books, total };
+  }
+
+  /**
+   * Full completed total for the dashboard header. Same library scope as the Completed shelf
+   * (accessible libraries minus password-locked ones, then dashboard selection and shelf hides),
+   * without loading cover cards or applying a shelf limit.
+   */
+  async getCompletedCount(user: RequestUser): Promise<DashboardCompletedCountResponse> {
+    const startedAt = Date.now();
+    this.logger.debug(`[dashboard.completed_count] [start] userId=${user.id} - completed count started`);
+
+    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    const count = (await this.countScroller(ScrollerType.COMPLETED, user, accessibleLibraryIds)) ?? 0;
+
+    this.logger.debug(
+      `[dashboard.completed_count] [end] userId=${user.id} count=${count} durationMs=${Date.now() - startedAt} - completed count completed`,
+    );
+    return { count };
   }
 
   /**

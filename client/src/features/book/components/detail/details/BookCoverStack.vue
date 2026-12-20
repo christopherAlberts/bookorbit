@@ -101,6 +101,11 @@ function handleEdit() {
           loading="eager"
           backdrop-class="blur-lg brightness-50"
         />
+        <div
+          v-if="completed && card.isFront"
+          data-testid="completed-cover-border"
+          class="pointer-events-none absolute inset-0 z-30 rounded-lg ring-2 ring-inset ring-emerald-500"
+        />
         <!-- Bottom-left: edit and medium badges already occupy the top corners. -->
         <CompletedCoverBadge v-if="completed && card.isFront" position-class="bottom-1.5 left-1.5" />
         <span

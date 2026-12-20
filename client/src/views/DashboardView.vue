@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, Loader2, RefreshCw, Settings2, Sparkles } from '@lucide/vue'
+import { AlertTriangle, Check, Loader2, RefreshCw, Settings2, Sparkles } from '@lucide/vue'
 import type { ScrollerType } from '@bookorbit/types'
 
 import { useAuth } from '@/features/auth/composables/useAuth'
@@ -14,6 +14,7 @@ import DashboardSettingsSheet from '@/features/dashboard/components/DashboardSet
 import DashboardWelcome from '@/features/dashboard/components/DashboardWelcome.vue'
 import DashboardWidgetRow from '@/features/dashboard/components/DashboardWidgetRow.vue'
 import { SHELF_LAYOUT, useDashboardConfig } from '@/features/dashboard/composables/useDashboardConfig'
+import { useDashboardCompletedCount } from '@/features/dashboard/composables/useDashboardCompletedCount'
 import { useDashboardLabels } from '@/features/dashboard/composables/useDashboardLabels'
 import { useOnboardingTour } from '@/features/onboarding/composables/useOnboardingTour'
 import { useSmartScopes } from '@/features/smart-scope/composables/useSmartScopes'
@@ -24,6 +25,7 @@ const { user } = useAuth()
 const { libraries, loading: librariesLoading, loaded: librariesLoaded, error: librariesError, fetchLibraries } = useLibraries()
 const { scrollers, shelfLayout, pruneDeletedSmartScopeScrollers } = useDashboardConfig()
 const { shelfTitle } = useDashboardLabels()
+const { count: completedCount, reload: reloadCompletedCount } = useDashboardCompletedCount()
 const { maybeStartTour } = useOnboardingTour()
 const { smartScopes, loaded: smartScopesLoaded, fetchSmartScopes } = useSmartScopes()
 
@@ -65,6 +67,7 @@ const libraryState = computed(() => {
   if (librariesError.value) return 'error'
   return 'loading'
 })
+const showCompletedCount = computed(() => libraryState.value === 'ready' && completedCount.value != null)
 
 const greetingText = computed(() => t(`views.dashboard.greeting.${getDashboardGreetingLabel(now.value, user.value?.settings?.timezone)}`))
 const greetingName = computed(() => {
@@ -92,6 +95,7 @@ function handleOpenSettings() {
 
 function handleDashboardSettingsSaved() {
   dashboardRevision.value += 1
+  void reloadCompletedCount()
 }
 
 onMounted(() => {
@@ -122,6 +126,15 @@ onUnmounted(() => {
           <template #title>
             <span class="block truncate text-[19px] leading-[25px] font-bold tracking-[-0.015em] text-foreground sm:text-[22px] sm:leading-[27px]">
               {{ greetingText }}<span class="ms-1.5 text-primary">{{ greetingName }}</span>
+            </span>
+          </template>
+          <template v-if="showCompletedCount" #facts>
+            <span
+              data-testid="dashboard-completed-count"
+              class="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[12px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-400"
+            >
+              <Check :size="12" class="shrink-0" aria-hidden="true" />
+              <span class="truncate">{{ t('views.dashboard.completedCount', { count: completedCount ?? 0 }) }}</span>
             </span>
           </template>
           <template v-if="libraryState === 'ready'" #actions>

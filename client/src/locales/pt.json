@@ -17290,7 +17290,8 @@
         "afternoon": "Boa tarde,",
         "evening": "Boa noite,",
         "fallbackName": "olá"
-      }
+      },
+      "completedCount": "{count, plural, one {# concluído} other {# concluídos}}"
     },
     "bookDetail": {
       "title": "Livro",

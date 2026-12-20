@@ -31,6 +31,11 @@ export class DashboardController {
     private readonly widgetService: DashboardWidgetService,
   ) {}
 
+  @Get('completed-count')
+  getCompletedCount(@CurrentUser() user: RequestUser) {
+    return this.dashboardService.getCompletedCount(user);
+  }
+
   @Get('scrollers/:type')
   getScroller(
     @Param('type', new ParseEnumPipe(ScrollerType)) type: ScrollerType,

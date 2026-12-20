@@ -624,6 +624,12 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
       >
         <!-- Missing border overlay: mirror selected overlay pattern so border is never clipped/hidden -->
         <div v-if="isMissing" class="absolute inset-0 z-30 pointer-events-none rounded-sm ring-2 ring-inset ring-amber-500" />
+        <!-- Completed border: inset ring keeps layout stable and stays clear of multi-select outlines -->
+        <div
+          v-if="showCompletedBadge"
+          data-testid="completed-cover-border"
+          class="absolute inset-0 z-30 pointer-events-none rounded-sm ring-2 ring-inset ring-emerald-500"
+        />
 
         <BookCoverArtwork
           :src="coverSrc"
