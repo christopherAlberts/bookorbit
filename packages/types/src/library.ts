@@ -46,6 +46,7 @@ export interface Library {
   displayOrder: number;
   coverAspectRatio: CoverAspectRatio;
   readOnly?: boolean;
+  passwordProtected?: boolean;
   watch: boolean;
   autoScanCronExpression?: string | null;
   metadataPrecedence: string[];

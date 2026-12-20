@@ -4,8 +4,12 @@ import type { AccessLevel } from '@bookorbit/types';
 import { apiKeyCredentialOf, type RequestUser } from '../types/request-user';
 import { LibraryScopeRepository } from './library-scope.repository';
 
+function shouldExcludePasswordProtected(user: LibraryScopeSubject): boolean {
+  return user.privateLibrariesUnlocked !== true;
+}
+
 /** The fields library visibility depends on. A full `RequestUser` always satisfies it. */
-export type LibraryScopeSubject = Pick<RequestUser, 'id' | 'isSuperuser'> & Partial<Pick<RequestUser, 'credential'>>;
+export type LibraryScopeSubject = Pick<RequestUser, 'id' | 'isSuperuser'> & Partial<Pick<RequestUser, 'credential' | 'privateLibrariesUnlocked'>>;
 
 const ACCESS_RANK: Record<AccessLevel, number> = { viewer: 1, editor: 2, owner: 3 };
 const EDITOR_LEVELS: readonly AccessLevel[] = ['editor', 'owner'];
@@ -34,24 +38,37 @@ export class LibraryScopeService {
     return credential.ownerIsSuperuser && credential.libraryIds === null;
   }
 
-  /** Visible library ids in display order. */
-  async visibleIds(user: LibraryScopeSubject): Promise<number[]> {
-    if (this.seesAllLibraries(user)) return this.repo.findAllIds();
-    return this.limitedIds(user);
+  /**
+   * Visible library ids in display order.
+   * When excludePasswordProtected is true, password-protected libraries are excluded
+   * unless the user has unlocked them.
+   */
+  async visibleIds(user: LibraryScopeSubject, excludePasswordProtected = false): Promise<number[]> {
+    const filterOptions = excludePasswordProtected && shouldExcludePasswordProtected(user) ? { excludePasswordProtected: true } : {};
+    if (this.seesAllLibraries(user)) return this.repo.findAllIds(filterOptions);
+    return this.limitedIds(user, undefined, filterOptions);
   }
 
-  /** Visible library ids, or null when the principal sees every library and no filter is needed. */
-  async visibleIdsOrAll(user: LibraryScopeSubject): Promise<number[] | null> {
-    if (this.seesAllLibraries(user)) return null;
-    return this.limitedIds(user);
+  /**
+   * Visible library ids, or null when the principal sees every library and no filter is needed.
+   * When excludePasswordProtected is true and the user hasn't unlocked private libraries,
+   * returns the filtered list rather than null to ensure password-protected libraries are excluded.
+   */
+  async visibleIdsOrAll(user: LibraryScopeSubject, excludePasswordProtected = false): Promise<number[] | null> {
+    const needsPasswordFilter = excludePasswordProtected && shouldExcludePasswordProtected(user);
+    if (this.seesAllLibraries(user) && !needsPasswordFilter) return null;
+    const filterOptions = needsPasswordFilter ? { excludePasswordProtected: true } : {};
+    if (this.seesAllLibraries(user)) return this.repo.findAllIds(filterOptions);
+    return this.limitedIds(user, undefined, filterOptions);
   }
 
   /**
    * The same answer for a caller that only holds a user id: device protocols (Kobo, the KOReader
    * sync and plugin endpoints) authenticate with their own credentials and act as the whole account.
+   * Does NOT filter password-protected libraries since device protocols don't support the unlock flow.
    */
   async visibleIdsOrAllForUserId(userId: number): Promise<number[] | null> {
-    return this.visibleIdsOrAll({ id: userId, isSuperuser: await this.repo.findIsSuperuser(userId) });
+    return this.visibleIdsOrAll({ id: userId, isSuperuser: await this.repo.findIsSuperuser(userId) }, false);
   }
 
   /** Library ids the principal may edit, in display order. */
@@ -112,10 +129,14 @@ export class LibraryScopeService {
     return rows.map(({ id, accessLevel }) => ({ id, accessLevel: this.capped(accessLevel, credential?.access)! }));
   }
 
-  private async limitedIds(user: LibraryScopeSubject, levels?: readonly AccessLevel[]): Promise<number[]> {
+  private async limitedIds(
+    user: LibraryScopeSubject,
+    levels?: readonly AccessLevel[],
+    filterOptions: { excludePasswordProtected?: boolean } = {},
+  ): Promise<number[]> {
     const credential = apiKeyCredentialOf(user);
-    if (credential?.ownerIsSuperuser) return this.repo.findExistingIds(credential.libraryIds ?? []);
-    const rows = await this.repo.findGrantedLevels(user.id, levels);
+    if (credential?.ownerIsSuperuser) return this.repo.findExistingIds(credential.libraryIds ?? [], filterOptions);
+    const rows = await this.repo.findGrantedLevels(user.id, levels, filterOptions);
     const ids = rows.map(({ id }) => id);
     if (!credential?.libraryIds) return ids;
     const allowed = new Set(credential.libraryIds);

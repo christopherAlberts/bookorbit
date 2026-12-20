@@ -38,6 +38,7 @@ function blankForm() {
     coverAspectRatio: '2/3' as CoverAspectRatio,
     folders: [] as string[],
     readOnly: false,
+    passwordProtected: false,
     watch: false,
     autoScanCronExpression: null as string | null,
     metadataPrecedence: [...DEFAULT_METADATA_PRECEDENCE],
@@ -180,6 +181,7 @@ export function useLibraryCreator() {
     form.coverAspectRatio = library.coverAspectRatio
     form.folders = library.folders.map((f) => f.path)
     form.readOnly = library.readOnly ?? false
+    form.passwordProtected = library.passwordProtected ?? false
     form.watch = library.watch
     form.autoScanCronExpression = library.autoScanCronExpression ?? null
     form.metadataPrecedence = [...library.metadataPrecedence]

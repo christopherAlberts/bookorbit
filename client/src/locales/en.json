@@ -695,6 +695,29 @@
         "passwordHintOidc": "Your password is managed by your identity provider.",
         "passwordHintShared": "Shared accounts sign in through a magic link and have no password."
       },
+      "privateLibraryPassword": {
+        "title": "Private library password",
+        "hintDefault": "Uses your account password. Set a separate password for unlocking private libraries.",
+        "hintCustom": "A separate password protects your private libraries.",
+        "set": "Set password",
+        "change": "Change password",
+        "minLength": "Password must be at least 8 characters",
+        "mismatch": "Passwords do not match",
+        "changeFailed": "Failed to change private library password",
+        "changed": "Private library password changed",
+        "dialog": {
+          "setTitle": "Set private library password",
+          "changeTitle": "Change private library password",
+          "description": "This password unlocks password-protected libraries. You can set it to be different from your sign-in password.",
+          "currentPassword": "Current password",
+          "currentPasswordPlaceholder": "Your account password",
+          "useAccountPassword": "Enter your account password to verify your identity.",
+          "newPassword": "New password",
+          "confirmPassword": "Confirm new password",
+          "save": "Save",
+          "saving": "Saving..."
+        }
+      },
       "readingPreferences": {
         "title": "Reading Preferences",
         "timezoneHint": "Timezone is used for time-sensitive achievements like Early Bird and All-nighter.",
@@ -13150,7 +13173,9 @@
       "surfaceOpacity": "Surface opacity",
       "surfaceOpacityValue": "{value}%",
       "surfaceBrightnessValue": "{value}%",
-      "readingHistory": "History"
+      "readingHistory": "History",
+      "lockPrivateLibraries": "Lock private libraries",
+      "unlockPrivateLibraries": "Unlock private libraries"
     },
     "sidebar": {
       "dashboard": "Dashboard",
@@ -13208,6 +13233,7 @@
       "seeAllLibraries": "See all libraries ({count})",
       "seeAllSmartScopes": "See all smart scopes ({count})",
       "seeAllCollections": "See all collections ({count})",
+      "passwordProtected": "Password protected",
       "updateAvailable": "Update {version}",
       "updateTooltip": "{version} update available",
       "openUpdateRelease": "Open the {version} release on GitHub",
@@ -14506,6 +14532,19 @@
       "hint": "Protect the files in this library. Metadata edits stay in BookOrbit, and deleting a book only removes its records. Folder watching uses polling.",
       "option": "{name} (read-only)"
     },
+    "privateUnlock": {
+      "title": "Unlock Private Libraries",
+      "description": "Enter your private library password to view books in password-protected libraries.",
+      "passwordLabel": "Password",
+      "passwordPlaceholder": "Enter password",
+      "showPassword": "Show password",
+      "hidePassword": "Hide password",
+      "passwordRequired": "Password is required",
+      "invalidPassword": "Invalid password",
+      "unlock": "Unlock",
+      "unlocking": "Unlocking...",
+      "hint": "Your private libraries stay unlocked for 4 hours or until you lock them again."
+    },
     "creator": {
       "createTitle": "Create Library",
       "editTitle": "Edit: {name}",
@@ -15020,6 +15059,11 @@
         "failed": {
           "title": "{count, plural, one {# person could not be added} other {# people could not be added}}",
           "body": "The library was created. Try adding {names} again, or add them later from this section."
+        },
+        "passwordProtection": {
+          "title": "Privacy",
+          "label": "Password protected",
+          "hint": "When enabled, this library's books are hidden until you enter your private library password. The library itself is still visible in your sidebar with a lock icon."
         }
       },
       "optional": "Optional",

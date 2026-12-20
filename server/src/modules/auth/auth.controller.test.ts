@@ -37,13 +37,20 @@ function makeController() {
     setActive: vi.fn(),
   };
 
-  const controller = new AuthController(authService as never, oidcService as never, magicLinkService as never);
-  return { controller, authService, oidcService, magicLinkService };
+  const privateLibraryService = {
+    getStatus: vi.fn(),
+    unlock: vi.fn(),
+    lock: vi.fn(),
+    changePassword: vi.fn(),
+  };
+
+  const controller = new AuthController(authService as never, oidcService as never, magicLinkService as never, privateLibraryService as never);
+  return { controller, authService, oidcService, magicLinkService, privateLibraryService };
 }
 
 describe('AuthController', () => {
   it('delegates auth endpoint methods with request-derived inputs', async () => {
-    const { controller, authService } = makeController();
+    const { controller, authService, privateLibraryService } = makeController();
     const reply = { setCookie: vi.fn() } as never;
     const req = { ip: '10.0.0.8', body: { logout_token: 'logout-1' } } as never;
 
@@ -65,6 +72,7 @@ describe('AuthController', () => {
     expect(authService.setup).toHaveBeenCalledWith({ username: 'owner' }, 'setup-token', reply);
     expect(authService.login).toHaveBeenCalledWith({ username: 'jdoe', password: 'pass' }, reply, '10.0.0.8');
     expect(authService.refresh).toHaveBeenCalledWith(req, reply, {});
+    expect(privateLibraryService.lock).toHaveBeenCalledWith(reply);
     expect(authService.logout).toHaveBeenCalledWith(req, reply, { refreshToken: 'a'.repeat(64) });
     expect(authService.buildUserResponse).toHaveBeenCalledWith({ id: 1 });
     expect(authService.getSessions).toHaveBeenCalledWith(1);
@@ -72,6 +80,22 @@ describe('AuthController', () => {
     expect(authService.forgotPassword).toHaveBeenCalledWith({ email: 'jdoe@example.com' }, '10.0.0.8');
     expect(authService.resetPassword).toHaveBeenCalledWith({ token: 'reset-token', newPassword: 'N3wP@ssword' }, '10.0.0.8');
     expect(authService.changePassword).toHaveBeenCalledWith(1, { currentPassword: 'old', newPassword: 'new' }, reply, '10.0.0.8');
+  });
+
+  it('delegates private library unlock endpoints', async () => {
+    const { controller, privateLibraryService } = makeController();
+    const reply = { setCookie: vi.fn() } as never;
+    const req = { cookies: {} } as never;
+
+    await controller.getPrivateLibraryStatus({ id: 2 } as never, req);
+    await controller.unlockPrivateLibrary({ id: 2 } as never, { password: 'secret' } as never, reply);
+    controller.lockPrivateLibrary(reply);
+    await controller.changePrivateLibraryPassword({ id: 2 } as never, { currentPassword: 'old', newPassword: 'new-pass' } as never, reply);
+
+    expect(privateLibraryService.getStatus).toHaveBeenCalledWith(2, req);
+    expect(privateLibraryService.unlock).toHaveBeenCalledWith(2, 'secret', reply);
+    expect(privateLibraryService.lock).toHaveBeenCalledWith(reply);
+    expect(privateLibraryService.changePassword).toHaveBeenCalledWith(2, 'old', 'new-pass', reply);
   });
 
   it('delegates oidc endpoints to OidcService', async () => {

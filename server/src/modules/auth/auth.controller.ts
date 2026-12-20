@@ -41,6 +41,9 @@ import { OidcService } from './oidc/oidc.service';
 import { CreateMagicLinkDto } from './dto/create-magic-link.dto';
 import { MagicLinkLoginDto } from './dto/magic-link-login.dto';
 import { UpdateMagicLinkDto } from './dto/update-magic-link.dto';
+import { PrivateLibraryUnlockDto } from './dto/private-library-unlock.dto';
+import { ChangePrivateLibraryPasswordDto } from './dto/change-private-library-password.dto';
+import { PrivateLibraryService } from './private-library.service';
 
 const ONE_MINUTE_MS = 60_000;
 const ONE_HOUR_MS = 3_600_000;
@@ -52,6 +55,7 @@ export class AuthController {
     private readonly authService: AuthService,
     private readonly oidcService: OidcService,
     private readonly magicLinkService: MagicLinkService,
+    private readonly privateLibraryService: PrivateLibraryService,
   ) {}
 
   @Public()
@@ -100,6 +104,7 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   logout(@Body() dto: LogoutDto, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    this.privateLibraryService.lock(reply);
     return this.authService.logout(req, reply, dto);
   }
 
@@ -240,5 +245,34 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   loginWithMagicLink(@Body() dto: MagicLinkLoginDto, @Res({ passthrough: true }) reply: FastifyReply, @Req() req: FastifyRequest) {
     return this.magicLinkService.loginWithToken(dto.token, reply, req.ip);
+  }
+
+  @Get('private-library/status')
+  getPrivateLibraryStatus(@CurrentUser() user: RequestUser, @Req() req: FastifyRequest) {
+    return this.privateLibraryService.getStatus(user.id, req);
+  }
+
+  @Post('private-library/unlock')
+  @Throttle({ default: { limit: 5, ttl: ONE_MINUTE_MS } })
+  @HttpCode(HttpStatus.OK)
+  unlockPrivateLibrary(@CurrentUser() user: RequestUser, @Body() dto: PrivateLibraryUnlockDto, @Res({ passthrough: true }) reply: FastifyReply) {
+    return this.privateLibraryService.unlock(user.id, dto.password, reply);
+  }
+
+  @Post('private-library/lock')
+  @HttpCode(HttpStatus.OK)
+  lockPrivateLibrary(@Res({ passthrough: true }) reply: FastifyReply) {
+    return this.privateLibraryService.lock(reply);
+  }
+
+  @Patch('private-library/password')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot change private library password')
+  changePrivateLibraryPassword(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: ChangePrivateLibraryPasswordDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return this.privateLibraryService.changePassword(user.id, dto.currentPassword, dto.newPassword, reply);
   }
 }

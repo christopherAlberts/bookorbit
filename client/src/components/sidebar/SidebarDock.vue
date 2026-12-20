@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { BadgeQuestionMark, ExternalLink, Info, KeyRound, LogOut, Settings, Sparkles, User } from '@lucide/vue'
+import { BadgeQuestionMark, ExternalLink, Info, KeyRound, Lock, LockOpen, LogOut, Settings, Sparkles, User } from '@lucide/vue'
 import { Permission } from '@bookorbit/types'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,6 +21,8 @@ import { useLegalNotices } from '@/components/legal/useLegalNotices'
 import { useChangePasswordDialog } from '@/composables/useChangePasswordDialog'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
+import { usePrivateLibraryUnlock } from '@/features/auth/composables/usePrivateLibraryUnlock'
+import { useLibraries } from '@/features/library/composables/useLibraries'
 import NotificationSheet from '@/features/notifications/components/NotificationSheet.vue'
 import { useWhatsNew } from '@/features/whats-new/composables/useWhatsNew'
 import { useThemeStore } from '@/stores/theme'
@@ -39,6 +41,26 @@ const { open: openChangePassword } = useChangePasswordDialog()
 const { openLegalNotices } = useLegalNotices()
 const { hasUnseen: hasUnseenWhatsNew } = useWhatsNew()
 const themeStore = useThemeStore()
+const { libraries } = useLibraries()
+const { unlocked: privateLibrariesUnlocked, requestUnlock, lock: lockPrivateLibraries, fetchStatus } = usePrivateLibraryUnlock()
+
+const hasPasswordProtectedLibraries = computed(() => libraries.value.some((lib) => lib.passwordProtected))
+
+watch(
+  hasPasswordProtectedLibraries,
+  (has) => {
+    if (has) fetchStatus()
+  },
+  { immediate: true },
+)
+
+function handlePrivateLibraryLock() {
+  if (privateLibrariesUnlocked.value) {
+    void lockPrivateLibraries()
+  } else {
+    void requestUnlock()
+  }
+}
 
 const iconRadiusClass = computed(() => (themeStore.radius === 'sharp' ? 'rounded-none' : 'rounded-full'))
 const controlClass = computed(() => [
@@ -177,6 +199,26 @@ function handleLogout() {
             </DropdownMenuContent>
           </DropdownMenu>
           <TooltipContent :side="tooltipSide">{{ t('components.appHeader.help') }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip v-if="hasPasswordProtectedLibraries">
+          <TooltipTrigger as-child>
+            <Button
+              variant="ghost"
+              size="icon"
+              :class="controlClass"
+              :aria-label="
+                privateLibrariesUnlocked ? t('components.appHeader.lockPrivateLibraries') : t('components.appHeader.unlockPrivateLibraries')
+              "
+              @click="handlePrivateLibraryLock"
+            >
+              <LockOpen v-if="privateLibrariesUnlocked" :size="15" aria-hidden="true" />
+              <Lock v-else :size="15" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent :side="tooltipSide">
+            {{ privateLibrariesUnlocked ? t('components.appHeader.lockPrivateLibraries') : t('components.appHeader.unlockPrivateLibraries') }}
+          </TooltipContent>
         </Tooltip>
 
         <SidebarAppearanceMenu :control-class="controlClass" :is-mobile="isMobile" :is-rail="isRail" :anchor="dockRef" />

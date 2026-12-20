@@ -218,4 +218,8 @@ export class UpdateLibraryDto {
   @IsOptionalNotNull()
   @IsBoolean()
   fileRenameEnabled?: boolean;
+
+  @IsOptionalNotNull()
+  @IsBoolean()
+  passwordProtected?: boolean;
 }

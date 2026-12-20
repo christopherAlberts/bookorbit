@@ -66,6 +66,7 @@ import { formatRelativeTimeFromNow } from '@/i18n/formatters'
 import { useEffectiveViewMode } from '@/composables/useEffectiveViewMode'
 import { useViewDisplaySettings } from '@/composables/useViewDisplaySettings'
 import { useLibraries } from '@/features/library/composables/useLibraries'
+import { usePrivateLibraryUnlock } from '@/features/auth/composables/usePrivateLibraryUnlock'
 import { useLibraryUploadEvents } from '@/features/library/composables/useLibraryUploadEvents'
 import { useScrollRestoreOnActivate } from '@/features/book/composables/useScrollRestoreOnActivate'
 import { useScanProgress } from '@/features/scanner/composables/useScanProgress'
@@ -92,9 +93,11 @@ const router = useRouter()
 const { viewMode, effectiveViewMode } = useEffectiveViewMode()
 const { libraries, loaded: librariesLoaded } = useLibraries()
 const { hasPermission, isDemoRestrictedAccount } = usePermissions()
+const { unlocked: privateLibrariesUnlocked, requestUnlock, fetchStatus: fetchPrivateLibraryStatus } = usePrivateLibraryUnlock()
 
 const libraryId = shallowRef<number | null>(route.params.id ? Number(route.params.id) : null)
 const currentLibrary = computed(() => libraries.value.find((l) => l.id === libraryId.value))
+const needsPrivateUnlock = computed(() => Boolean(currentLibrary.value?.passwordProtected) && !privateLibrariesUnlocked.value)
 const currentCoverAspectRatio = computed(() => currentLibrary.value?.coverAspectRatio ?? DEFAULT_COVER_ASPECT_RATIO)
 const { coverSize, gridGap } = useViewDisplaySettings('library', libraryId, currentCoverAspectRatio)
 const { tableDensity, showJumpRails } = useDisplaySettings()
@@ -387,6 +390,21 @@ function reloadAfterLibraryChange() {
   refreshBuckets()
   void refreshHeaderFacts()
 }
+
+watch(
+  needsPrivateUnlock,
+  async (needsUnlock) => {
+    if (!needsUnlock) return
+    await fetchPrivateLibraryStatus()
+    if (privateLibrariesUnlocked.value) return
+    const unlocked = await requestUnlock()
+    if (unlocked) {
+      resetBooks()
+      reloadAfterLibraryChange()
+    }
+  },
+  { immediate: true },
+)
 
 function recountLibrary() {
   void refreshFacets()

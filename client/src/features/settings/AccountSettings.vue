@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OidcProviderPublic, UserSettings } from '@bookorbit/types'
-import { Clock, KeyRound, Link, LinkIcon, MapPin, Save, Trash2, Trophy, Upload } from '@lucide/vue'
+import { Clock, KeyRound, Link, LinkIcon, Lock, MapPin, Save, Trash2, Trophy, Upload } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { api } from '@/lib/api'
@@ -18,6 +18,8 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import AchievementResetSetting from './components/AchievementResetSetting.vue'
 import { useOnboardingTour } from '@/features/onboarding/composables/useOnboardingTour'
 import { useLoginOptions } from '@/features/auth/composables/useLoginOptions'
+import { useLibraries } from '@/features/library/composables/useLibraries'
+import { usePrivateLibraryUnlock } from '@/features/auth/composables/usePrivateLibraryUnlock'
 
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
@@ -28,6 +30,8 @@ const { open: openChangePassword } = useChangePasswordDialog()
 const { uploading, removing, uploadAvatar, removeAvatar } = useProfileAvatar()
 const { resetTour } = useOnboardingTour()
 const { loginOptions, fetchLoginOptions } = useLoginOptions()
+const { libraries } = useLibraries()
+const { hasCustomPassword: hasCustomPrivateLibraryPassword, refreshStatus: refreshPrivateLibraryStatus } = usePrivateLibraryUnlock()
 
 const fileInput = ref<HTMLInputElement | null>(null)
 const savingProfile = ref(false)
@@ -47,6 +51,68 @@ const timezones = (() => {
     return ['UTC']
   }
 })()
+
+const hasPasswordProtectedLibraries = computed(() => libraries.value.some((lib) => lib.passwordProtected))
+const privateLibraryPasswordDialogOpen = ref(false)
+const changingPrivateLibraryPassword = ref(false)
+const privateLibraryCurrentPassword = ref('')
+const privateLibraryNewPassword = ref('')
+const privateLibraryConfirmPassword = ref('')
+const privateLibraryPasswordError = ref<string | null>(null)
+
+function openPrivateLibraryPasswordDialog() {
+  if (shouldBlockAccountEdit()) return
+  privateLibraryCurrentPassword.value = ''
+  privateLibraryNewPassword.value = ''
+  privateLibraryConfirmPassword.value = ''
+  privateLibraryPasswordError.value = null
+  privateLibraryPasswordDialogOpen.value = true
+}
+
+function closePrivateLibraryPasswordDialog() {
+  privateLibraryPasswordDialogOpen.value = false
+  privateLibraryCurrentPassword.value = ''
+  privateLibraryNewPassword.value = ''
+  privateLibraryConfirmPassword.value = ''
+  privateLibraryPasswordError.value = null
+}
+
+async function savePrivateLibraryPassword() {
+  if (shouldBlockAccountEdit()) return
+  privateLibraryPasswordError.value = null
+
+  if (!privateLibraryNewPassword.value || privateLibraryNewPassword.value.length < 8) {
+    privateLibraryPasswordError.value = t('settings.account.privateLibraryPassword.minLength')
+    return
+  }
+
+  if (privateLibraryNewPassword.value !== privateLibraryConfirmPassword.value) {
+    privateLibraryPasswordError.value = t('settings.account.privateLibraryPassword.mismatch')
+    return
+  }
+
+  changingPrivateLibraryPassword.value = true
+  try {
+    const res = await api('/api/v1/auth/private-library/password', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        currentPassword: privateLibraryCurrentPassword.value,
+        newPassword: privateLibraryNewPassword.value,
+      }),
+    })
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => null)) as { message?: string | string[] } | null
+      privateLibraryPasswordError.value = errorMessage(payload, t('settings.account.privateLibraryPassword.changeFailed'))
+      return
+    }
+    await refreshPrivateLibraryStatus()
+    closePrivateLibraryPasswordDialog()
+    toast.success(t('settings.account.privateLibraryPassword.changed'))
+  } finally {
+    changingPrivateLibraryPassword.value = false
+  }
+}
 
 watch(
   () => user.value,
@@ -260,6 +326,7 @@ onMounted(async () => {
     const [identitiesRes, options] = await Promise.all([api('/api/v1/auth/oidc/identities'), fetchLoginOptions()])
     if (identitiesRes.ok) linkedIdentities.value = await identitiesRes.json()
     oidcProviders.value = options.oidcProviders
+    if (hasPasswordProtectedLibraries.value) await refreshPrivateLibraryStatus()
   } finally {
     oidcIdentityLoading.value = false
   }
@@ -527,6 +594,37 @@ function closeUnlinkDialog() {
           </Button>
         </div>
 
+        <div
+          v-if="hasPasswordProtectedLibraries"
+          class="flex flex-col gap-3 px-4 py-4 md:flex-row md:items-center md:justify-between md:px-5 md:py-5"
+        >
+          <div class="flex min-w-0 max-w-2xl items-start gap-2.5">
+            <Lock :size="16" class="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div class="min-w-0">
+              <p class="settings-label">{{ t('settings.account.privateLibraryPassword.title') }}</p>
+              <p class="settings-hint">
+                {{
+                  hasCustomPrivateLibraryPassword
+                    ? t('settings.account.privateLibraryPassword.hintCustom')
+                    : t('settings.account.privateLibraryPassword.hintDefault')
+                }}
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            class="self-start md:self-auto"
+            :disabled="accountEditBlocked"
+            @click="openPrivateLibraryPasswordDialog"
+          >
+            {{
+              hasCustomPrivateLibraryPassword ? t('settings.account.privateLibraryPassword.change') : t('settings.account.privateLibraryPassword.set')
+            }}
+          </Button>
+        </div>
+
         <div v-if="!oidcIdentityLoading" class="space-y-3 px-4 py-4 md:px-5 md:py-5">
           <div class="flex min-w-0 max-w-2xl items-start gap-2.5">
             <LinkIcon :size="16" class="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -634,6 +732,69 @@ function closeUnlinkDialog() {
         {{ t('settings.account.connectedAccounts.unlinkDialog.currentPassword') }}
       </label>
       <input id="account-unlink-password" v-model="unlinkPassword" type="password" autocomplete="current-password" class="input-field w-full" />
+    </div>
+  </ConfirmDialog>
+
+  <ConfirmDialog
+    :open="privateLibraryPasswordDialogOpen"
+    :title="
+      hasCustomPrivateLibraryPassword
+        ? t('settings.account.privateLibraryPassword.dialog.changeTitle')
+        : t('settings.account.privateLibraryPassword.dialog.setTitle')
+    "
+    :description="t('settings.account.privateLibraryPassword.dialog.description')"
+    :confirm-label="
+      changingPrivateLibraryPassword
+        ? t('settings.account.privateLibraryPassword.dialog.saving')
+        : t('settings.account.privateLibraryPassword.dialog.save')
+    "
+    :busy="changingPrivateLibraryPassword"
+    :confirm-disabled="!privateLibraryNewPassword || privateLibraryNewPassword.length < 8 || accountEditBlocked"
+    @confirm="savePrivateLibraryPassword"
+    @cancel="closePrivateLibraryPasswordDialog"
+  >
+    <div class="mt-3 space-y-4">
+      <div class="space-y-1.5">
+        <label for="private-library-current-password" class="settings-label">
+          {{ t('settings.account.privateLibraryPassword.dialog.currentPassword') }}
+        </label>
+        <input
+          id="private-library-current-password"
+          v-model="privateLibraryCurrentPassword"
+          type="password"
+          autocomplete="current-password"
+          class="input-field w-full"
+          :placeholder="hasCustomPrivateLibraryPassword ? '' : t('settings.account.privateLibraryPassword.dialog.currentPasswordPlaceholder')"
+        />
+        <p v-if="!hasCustomPrivateLibraryPassword" class="settings-hint">
+          {{ t('settings.account.privateLibraryPassword.dialog.useAccountPassword') }}
+        </p>
+      </div>
+      <div class="space-y-1.5">
+        <label for="private-library-new-password" class="settings-label">
+          {{ t('settings.account.privateLibraryPassword.dialog.newPassword') }}
+        </label>
+        <input
+          id="private-library-new-password"
+          v-model="privateLibraryNewPassword"
+          type="password"
+          autocomplete="new-password"
+          class="input-field w-full"
+        />
+      </div>
+      <div class="space-y-1.5">
+        <label for="private-library-confirm-password" class="settings-label">
+          {{ t('settings.account.privateLibraryPassword.dialog.confirmPassword') }}
+        </label>
+        <input
+          id="private-library-confirm-password"
+          v-model="privateLibraryConfirmPassword"
+          type="password"
+          autocomplete="new-password"
+          class="input-field w-full"
+        />
+      </div>
+      <p v-if="privateLibraryPasswordError" role="alert" class="text-xs font-medium text-destructive">{{ privateLibraryPasswordError }}</p>
     </div>
   </ConfirmDialog>
 </template>

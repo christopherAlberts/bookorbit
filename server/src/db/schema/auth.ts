@@ -52,6 +52,7 @@ export const users = pgTable(
     seeOwnRequestedBooks: boolean('see_own_requested_books').notNull().default(false),
     readingInsightsSharingLevel: readingInsightsSharingLevelEnum('reading_insights_sharing_level').notNull().default('private'),
     readingInsightsConsentedAt: timestamp('reading_insights_consented_at', { withTimezone: true }),
+    privateLibraryPasswordHash: varchar('private_library_password_hash', { length: 255 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()

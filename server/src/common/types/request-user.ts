@@ -48,6 +48,8 @@ export interface RequestUser {
   contentFilters: ContentFilterRules;
   /** How the request authenticated. Absent for users loaded outside a request. */
   credential?: RequestCredential;
+  /** Whether the user has unlocked password-protected libraries for this session. */
+  privateLibrariesUnlocked?: boolean;
 }
 
 export function apiKeyCredentialOf(user: Pick<RequestUser, 'credential'> | null | undefined): ApiKeyCredential | null {

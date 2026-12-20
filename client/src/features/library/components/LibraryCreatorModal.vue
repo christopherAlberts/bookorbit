@@ -327,7 +327,7 @@ const sectionProps = computed(() => ({
     fileWriteReadAlongMaxFileSizeMb: form.fileWriteReadAlongMaxFileSizeMb,
     formatCounts: stats.value?.formatCounts ?? null,
   },
-  access: { libraryId: editingLibraryId.value },
+  access: { libraryId: editingLibraryId.value, passwordProtected: form.passwordProtected },
 }))
 
 const activeProps = computed(() => (activeSection.value ? sectionProps.value[activeSection.value] : {}))
@@ -523,6 +523,7 @@ const sectionListeners = {
   'update:fileWriteAllFiles': (value: boolean) => (form.fileWriteAllFiles = value),
   'update:fileWriteReadAlongEnabled': (value: boolean) => (form.fileWriteReadAlongEnabled = value),
   'update:fileWriteReadAlongMaxFileSizeMb': (value: number) => (form.fileWriteReadAlongMaxFileSizeMb = value),
+  'update:passwordProtected': (value: boolean) => (form.passwordProtected = value),
   'update:pickerOpen': handleNestedModalChange,
   'update:regexOpen': handleNestedModalChange,
 }

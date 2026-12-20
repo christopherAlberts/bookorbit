@@ -217,4 +217,8 @@ export class CreateLibraryDto {
   @IsOptionalNotNull()
   @IsBoolean()
   fileRenameEnabled?: boolean;
+
+  @IsOptionalNotNull()
+  @IsBoolean()
+  passwordProtected?: boolean;
 }
