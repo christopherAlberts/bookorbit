@@ -15,10 +15,17 @@ const book = { id: 7, title: 'Dear Debbie', coverVersion: 'v1', covers: { ebook:
   'id' | 'title' | 'covers' | 'coverVersion'
 >
 
-function mountStack(props: { face?: 'ebook' | 'audio'; editable?: boolean } = {}) {
+function mountStack(props: { face?: 'ebook' | 'audio'; editable?: boolean; completed?: boolean } = {}) {
   return mount(BookCoverStack, {
-    props: { book, face: props.face ?? 'audio', editable: props.editable },
-    global: { stubs: { BookCoverArtwork: true } },
+    props: { book, face: props.face ?? 'audio', editable: props.editable, completed: props.completed },
+    global: {
+      stubs: {
+        BookCoverArtwork: true,
+        Tooltip: { template: '<div><slot /></div>' },
+        TooltipTrigger: { template: '<div><slot /></div>' },
+        TooltipContent: { template: '<div><slot /></div>' },
+      },
+    },
   })
 }
 
@@ -84,5 +91,20 @@ describe('BookCoverStack', () => {
     await wrapper.get('[data-test="cover-stack-edit"]').trigger('click')
     expect(wrapper.emitted('edit')).toHaveLength(1)
     expect(wrapper.emitted('open')).toBeUndefined()
+  })
+
+  it('draws an emerald inset ring and completed badge only on the front cover when completed', () => {
+    const wrapper = mountStack({ face: 'audio', completed: true })
+    const border = wrapper.get('[data-testid="completed-cover-border"]')
+
+    expect(border.classes()).toEqual(expect.arrayContaining(['ring-2', 'ring-inset', 'ring-emerald-500']))
+    expect(wrapper.findAll('[data-testid="completed-cover-border"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="completed-cover-badge"]')).toHaveLength(1)
+    expect(wrapper.get('[data-medium="audio"]').find('[data-testid="completed-cover-border"]').exists()).toBe(true)
+    expect(wrapper.get('[data-medium="ebook"]').find('[data-testid="completed-cover-border"]').exists()).toBe(false)
+  })
+
+  it('omits the completed cover border when completed is false', () => {
+    expect(mountStack({ completed: false }).find('[data-testid="completed-cover-border"]').exists()).toBe(false)
   })
 })

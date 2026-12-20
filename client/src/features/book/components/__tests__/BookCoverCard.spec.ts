@@ -393,6 +393,28 @@ describe('BookCoverCard - present state', () => {
     expect(wrapper.get('[data-testid="completed-cover-badge"]').attributes('aria-label')).toBe('Completed')
   })
 
+  it('draws an emerald inset ring around completed covers', () => {
+    const wrapper = mountCard({
+      ...presentBook,
+      readStatus: { status: 'read', source: 'manual', startedAt: null, finishedAt: null, updatedAt: '2026-01-01T00:00:00.000Z' },
+    })
+    const border = wrapper.get('[data-testid="completed-cover-border"]')
+
+    expect(border.classes()).toEqual(expect.arrayContaining(['ring-2', 'ring-inset', 'ring-emerald-500']))
+  })
+
+  it('omits the completed cover border when the book is not read', () => {
+    expect(mountCard(presentBook).find('[data-testid="completed-cover-border"]').exists()).toBe(false)
+    expect(
+      mountCard({
+        ...presentBook,
+        readStatus: { status: 'reading', source: 'manual', startedAt: null, finishedAt: null, updatedAt: '2026-01-01T00:00:00.000Z' },
+      })
+        .find('[data-testid="completed-cover-border"]')
+        .exists(),
+    ).toBe(false)
+  })
+
   it('hides the completed cover badge in selection mode', () => {
     const wrapper = mount(BookCoverCard, {
       props: {
@@ -406,6 +428,7 @@ describe('BookCoverCard - present state', () => {
     })
 
     expect(wrapper.find('[data-testid="completed-cover-badge"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="completed-cover-border"]').exists()).toBe(false)
   })
 
   it('shows reading progress on the main action of a book under way', () => {

@@ -24,6 +24,7 @@ function makeUser(overrides: Partial<RequestUser> = {}): RequestUser {
 
 function makeController() {
   const dashboardService = {
+    getCompletedCount: vi.fn(),
     getScroller: vi.fn(),
     getScrollers: vi.fn(),
   };
@@ -55,6 +56,18 @@ describe('DashboardController', () => {
   });
 
   describe('scroller endpoint', () => {
+    it('getCompletedCount delegates to dashboardService', async () => {
+      const { controller, dashboardService } = makeController();
+      const user = makeUser({ id: 7 });
+      const mockResult = { count: 42 };
+      dashboardService.getCompletedCount.mockResolvedValue(mockResult);
+
+      const result = await controller.getCompletedCount(user);
+
+      expect(dashboardService.getCompletedCount).toHaveBeenCalledWith(user);
+      expect(result).toEqual(mockResult);
+    });
+
     it('getScroller delegates to dashboardService with the provided scroller type and params', async () => {
       const { controller, dashboardService } = makeController();
       const user = makeUser({ id: 7 });

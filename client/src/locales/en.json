@@ -18824,7 +18824,8 @@
         "afternoon": "Good afternoon,",
         "evening": "Good evening,",
         "fallbackName": "there"
-      }
+      },
+      "completedCount": "{count, plural, one {# completed} other {# completed}}"
     },
     "bookDetail": {
       "title": "Book",

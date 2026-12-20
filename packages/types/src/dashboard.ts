@@ -45,6 +45,15 @@ export interface DashboardScrollerResponse {
   total: number | null;
 }
 
+/**
+ * True count of books and audiobooks marked read for the current user across
+ * accessible libraries. Separate from the Completed shelf so the dashboard header
+ * can show the full total without hydrating cover cards or paying for a shelf limit.
+ */
+export interface DashboardCompletedCountResponse {
+  count: number;
+}
+
 export interface DashboardScrollerBatchItem {
   id: string;
   type: ScrollerType;

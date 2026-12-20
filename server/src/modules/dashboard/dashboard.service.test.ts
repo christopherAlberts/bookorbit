@@ -255,6 +255,30 @@ describe('DashboardService', () => {
     expect(result).toEqual({ books: [], total: 0 });
   });
 
+  it('returns the uncapped completed count through accessible libraries only', async () => {
+    const { service, dashboardRepo, libraryService } = makeService();
+    const user = makeUser({ id: 21 });
+    // Password-protected libraries are already excluded by findAccessibleLibraryIds when locked.
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
+    dashboardRepo.countCompletedBooks.mockResolvedValue(128);
+
+    await expect(service.getCompletedCount(user)).resolves.toEqual({ count: 128 });
+
+    expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+    expect(dashboardRepo.countCompletedBooks).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
+    expect(dashboardRepo.findCompletedBookIds).not.toHaveBeenCalled();
+  });
+
+  it('returns a zero completed count when every library is inaccessible (for example all locked)', async () => {
+    const { service, dashboardRepo, libraryService } = makeService();
+    const user = makeUser({ id: 8 });
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([]);
+
+    await expect(service.getCompletedCount(user)).resolves.toEqual({ count: 0 });
+
+    expect(dashboardRepo.countCompletedBooks).not.toHaveBeenCalled();
+  });
+
   it('routes want-to-read requests to repository and preserves response order', async () => {
     const { service, dashboardRepo, bookReadService, libraryService } = makeService();
     const user = makeUser({ id: 21 });

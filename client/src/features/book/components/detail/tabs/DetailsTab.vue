@@ -1498,6 +1498,11 @@ watch(
                 </TooltipTrigger>
                 <TooltipContent>{{ t('book.detail.details.editCover') }}</TooltipContent>
               </Tooltip>
+              <div
+                v-if="isCompleted"
+                data-testid="completed-cover-border"
+                class="pointer-events-none absolute inset-0 z-30 rounded-lg ring-2 ring-inset ring-emerald-500"
+              />
               <CompletedCoverBadge v-if="isCompleted" />
               <BookCoverArtwork
                 :src="coverSrc"
