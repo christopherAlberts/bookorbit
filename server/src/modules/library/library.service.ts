@@ -28,7 +28,7 @@ import type {
 import { LibraryOperationGate } from '../../common/services/library-operation-gate.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { normalizeIconValue } from '../../common/utils/icon-value.utils';
-import { LibraryScopeService, type LibraryScopeSubject } from '../../common/library-scope/library-scope.service';
+import { LibraryScopeService, type LibraryScopeSubject, type PasswordProtectedExclusion } from '../../common/library-scope/library-scope.service';
 import { apiKeyCredentialOf, type RequestUser } from '../../common/types/request-user';
 import type { LibraryFolder } from '../../db/schema/libraries';
 import { AchievementEventsService, ACHIEVEMENT_EVENT_LIBRARY_CATALOG_CHANGED } from '../achievement/achievement-events.service';
@@ -144,7 +144,12 @@ export class LibraryService {
     return new Set(rows.map(({ id }) => id));
   }
 
-  async findAccessibleLibraryIds(user: RequestUser, excludePasswordProtected = true): Promise<number[]> {
+  /**
+   * Library ids the principal may see. By default, password-protected libraries are excluded
+   * while locked and included after unlock. Pass `'always'` (dashboard) to keep them out even
+   * after unlock so private titles never appear on the main dashboard.
+   */
+  async findAccessibleLibraryIds(user: RequestUser, excludePasswordProtected: PasswordProtectedExclusion = true): Promise<number[]> {
     return this.libraryScope.visibleIds(user, excludePasswordProtected);
   }
 

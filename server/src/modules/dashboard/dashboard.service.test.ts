@@ -229,7 +229,7 @@ describe('DashboardService', () => {
   it('routes completed requests through accessible libraries and preserves response order', async () => {
     const { service, dashboardRepo, bookReadService, libraryService } = makeService();
     const user = makeUser({ id: 21 });
-    // Password-protected libraries are already excluded by findAccessibleLibraryIds when locked.
+    // Password-protected libraries are always excluded from the dashboard via findAccessibleLibraryIds(..., 'always').
     libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
     dashboardRepo.findCompletedBookIds.mockResolvedValue([31, 22]);
     dashboardRepo.countCompletedBooks.mockResolvedValue(9);
@@ -237,7 +237,7 @@ describe('DashboardService', () => {
 
     const result = await service.getScroller(ScrollerType.COMPLETED, user, 7);
 
-    expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+    expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
     expect(dashboardRepo.findCompletedBookIds).toHaveBeenCalledWith([404], 21, 7, EMPTY_CONTENT_FILTER_RULES, {});
     expect(dashboardRepo.countCompletedBooks).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
     expect(result.books.map((card) => card.id)).toEqual([31, 22]);
@@ -258,13 +258,13 @@ describe('DashboardService', () => {
   it('returns the uncapped completed count through accessible libraries only', async () => {
     const { service, dashboardRepo, libraryService } = makeService();
     const user = makeUser({ id: 21 });
-    // Password-protected libraries are already excluded by findAccessibleLibraryIds when locked.
+    // Password-protected libraries are always excluded from the dashboard via findAccessibleLibraryIds(..., 'always').
     libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
     dashboardRepo.countCompletedBooks.mockResolvedValue(128);
 
     await expect(service.getCompletedCount(user)).resolves.toEqual({ count: 128 });
 
-    expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+    expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
     expect(dashboardRepo.countCompletedBooks).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
     expect(dashboardRepo.findCompletedBookIds).not.toHaveBeenCalled();
   });
@@ -277,6 +277,37 @@ describe('DashboardService', () => {
     await expect(service.getCompletedCount(user)).resolves.toEqual({ count: 0 });
 
     expect(dashboardRepo.countCompletedBooks).not.toHaveBeenCalled();
+  });
+
+  it('always asks for non-private libraries for continue-reading and continue-listening shelves', async () => {
+    const { service, dashboardRepo, bookReadService, libraryService } = makeService();
+    const user = makeUser({ id: 14, privateLibrariesUnlocked: true });
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([10]);
+    dashboardRepo.findContinueReadingBookIds.mockResolvedValue([1]);
+    dashboardRepo.findContinueListeningBookIds.mockResolvedValue([2]);
+    dashboardRepo.countContinueReadingBooks.mockResolvedValue(1);
+    dashboardRepo.countContinueListeningBooks.mockResolvedValue(1);
+    bookReadService.findCardsByBookIds.mockResolvedValueOnce(makeFindCardsResult([1])).mockResolvedValueOnce(makeFindCardsResult([2]));
+
+    await service.getScroller(ScrollerType.CONTINUE_READING, user, 5);
+    await service.getScroller(ScrollerType.CONTINUE_LISTENING, user, 5);
+
+    expect(libraryService.findAccessibleLibraryIds).toHaveBeenNthCalledWith(1, user, 'always');
+    expect(libraryService.findAccessibleLibraryIds).toHaveBeenNthCalledWith(2, user, 'always');
+    expect(dashboardRepo.findContinueReadingBookIds).toHaveBeenCalledWith([10], 14, 5, EMPTY_CONTENT_FILTER_RULES, {});
+    expect(dashboardRepo.findContinueListeningBookIds).toHaveBeenCalledWith([10], 14, 5, EMPTY_CONTENT_FILTER_RULES, {});
+  });
+
+  it('keeps unlocked private libraries out of scroller book-id selection used by other clients', async () => {
+    const { service, dashboardRepo, libraryService } = makeService();
+    const user = makeUser({ id: 8, privateLibrariesUnlocked: true });
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([10]);
+    dashboardRepo.findContinueReadingBookIds.mockResolvedValue([1]);
+
+    await service.getScrollerBookIds(ScrollerType.CONTINUE_READING, user, 12);
+
+    expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
+    expect(dashboardRepo.findContinueReadingBookIds).toHaveBeenCalledWith([10], 8, 12, EMPTY_CONTENT_FILTER_RULES, {});
   });
 
   it('routes want-to-read requests to repository and preserves response order', async () => {

@@ -49,7 +49,8 @@ export class DashboardService {
       `[dashboard.scroller_batch] [start] userId=${user.id} shelfCount=${dto.items.length} concurrency=${SCROLLER_QUERY_CONCURRENCY} - scroller batch started`,
     );
 
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    // Always exclude password-protected libraries from dashboard shelves, even when unlocked.
+    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
     const selections = await mapWithConcurrency(dto.items, SCROLLER_QUERY_CONCURRENCY, async (item) => {
       const selectionStartedAt = Date.now();
       try {
@@ -120,14 +121,15 @@ export class DashboardService {
 
     if (type === ScrollerType.SMART_SCOPE) {
       const resolvedSmartScopeId = this.assertSmartScopeId(smartScopeId);
-      const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+      const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
       const result = await this.smartScopeService.executeSmartScope(resolvedSmartScopeId, user, 0, clampedLimit, undefined, accessibleLibraryIds);
       return { books: result.items, total: result.total };
     }
 
     // Resolved once and handed to both halves. The selection and the count have to agree about
     // which libraries are in play, and asking twice invites them to disagree.
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    // Always exclude password-protected libraries from dashboard shelves, even when unlocked.
+    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
     const bookIds = await this.findScrollerBookIdsForLibraries(type, user, clampedLimit, accessibleLibraryIds);
     const [books, total] = await Promise.all([this.loadCardsByIds(bookIds, user.id), this.countScroller(type, user, accessibleLibraryIds)]);
 
@@ -136,14 +138,14 @@ export class DashboardService {
 
   /**
    * Full completed total for the dashboard header. Same library scope as the Completed shelf
-   * (accessible libraries minus password-locked ones, then dashboard selection and shelf hides),
+   * (accessible non-private libraries, then dashboard selection and shelf hides),
    * without loading cover cards or applying a shelf limit.
    */
   async getCompletedCount(user: RequestUser): Promise<DashboardCompletedCountResponse> {
     const startedAt = Date.now();
     this.logger.debug(`[dashboard.completed_count] [start] userId=${user.id} - completed count started`);
 
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
     const count = (await this.countScroller(ScrollerType.COMPLETED, user, accessibleLibraryIds)) ?? 0;
 
     this.logger.debug(
@@ -190,7 +192,7 @@ export class DashboardService {
     limit: number,
     options: ScrollerSelectionOptions = {},
   ): Promise<number[]> {
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
     return this.findScrollerBookIdsForLibraries(
       type,
       user,
@@ -207,7 +209,7 @@ export class DashboardService {
     options: ScrollerSelectionOptions = {},
   ): Promise<number[]> {
     const resolvedSmartScopeId = this.assertSmartScopeId(smartScopeId);
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
     return this.smartScopeService.executeSmartScopeBookIds(
       resolvedSmartScopeId,
       user,

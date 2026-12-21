@@ -8,6 +8,18 @@ function shouldExcludePasswordProtected(user: LibraryScopeSubject): boolean {
   return user.privateLibrariesUnlocked !== true;
 }
 
+/**
+ * How to treat password-protected libraries when resolving visible ids.
+ * - `false`: include them
+ * - `true`: exclude them while locked; include them after unlock
+ * - `'always'`: exclude them even after unlock (dashboard and other surfaces that must not leak private titles)
+ */
+export type PasswordProtectedExclusion = boolean | 'always';
+
+function needsPasswordProtectedFilter(user: LibraryScopeSubject, exclusion: PasswordProtectedExclusion): boolean {
+  return exclusion === 'always' || (exclusion === true && shouldExcludePasswordProtected(user));
+}
+
 /** The fields library visibility depends on. A full `RequestUser` always satisfies it. */
 export type LibraryScopeSubject = Pick<RequestUser, 'id' | 'isSuperuser'> & Partial<Pick<RequestUser, 'credential' | 'privateLibrariesUnlocked'>>;
 
@@ -41,10 +53,10 @@ export class LibraryScopeService {
   /**
    * Visible library ids in display order.
    * When excludePasswordProtected is true, password-protected libraries are excluded
-   * unless the user has unlocked them.
+   * unless the user has unlocked them. Pass `'always'` to exclude them regardless of unlock state.
    */
-  async visibleIds(user: LibraryScopeSubject, excludePasswordProtected = false): Promise<number[]> {
-    const filterOptions = excludePasswordProtected && shouldExcludePasswordProtected(user) ? { excludePasswordProtected: true } : {};
+  async visibleIds(user: LibraryScopeSubject, excludePasswordProtected: PasswordProtectedExclusion = false): Promise<number[]> {
+    const filterOptions = needsPasswordProtectedFilter(user, excludePasswordProtected) ? { excludePasswordProtected: true } : {};
     if (this.seesAllLibraries(user)) return this.repo.findAllIds(filterOptions);
     return this.limitedIds(user, undefined, filterOptions);
   }
@@ -52,10 +64,11 @@ export class LibraryScopeService {
   /**
    * Visible library ids, or null when the principal sees every library and no filter is needed.
    * When excludePasswordProtected is true and the user hasn't unlocked private libraries,
-   * returns the filtered list rather than null to ensure password-protected libraries are excluded.
+   * or when it is `'always'`, returns the filtered list rather than null so password-protected
+   * libraries stay out of the result.
    */
-  async visibleIdsOrAll(user: LibraryScopeSubject, excludePasswordProtected = false): Promise<number[] | null> {
-    const needsPasswordFilter = excludePasswordProtected && shouldExcludePasswordProtected(user);
+  async visibleIdsOrAll(user: LibraryScopeSubject, excludePasswordProtected: PasswordProtectedExclusion = false): Promise<number[] | null> {
+    const needsPasswordFilter = needsPasswordProtectedFilter(user, excludePasswordProtected);
     if (this.seesAllLibraries(user) && !needsPasswordFilter) return null;
     const filterOptions = needsPasswordFilter ? { excludePasswordProtected: true } : {};
     if (this.seesAllLibraries(user)) return this.repo.findAllIds(filterOptions);

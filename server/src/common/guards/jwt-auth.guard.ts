@@ -9,6 +9,7 @@ import { isApiKeyShaped } from '../../modules/api-key/api-key-token';
 import { ALLOW_DEFAULT_PASSWORD_KEY } from '../decorators/allow-default-password.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { RequestUser } from '../types/request-user';
+import { applyPrivateLibraryUnlock } from '../utils/private-library-unlock.utils';
 
 type ApiKeyPresented = { kind: 'none' } | { kind: 'key'; token: string } | { kind: 'conflict' };
 
@@ -52,12 +53,19 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [context.getHandler(), context.getClass()]);
     if (isPublic) return true;
 
-    const request = context.switchToHttp().getRequest<{ headers: IncomingHttpHeaders; ip?: string; user?: RequestUser }>();
+    const request = context.switchToHttp().getRequest<{
+      headers: IncomingHttpHeaders;
+      ip?: string;
+      user?: RequestUser;
+      cookies?: Record<string, string | undefined>;
+    }>();
     const apiKey = presentedApiKey(request.headers);
     if (apiKey.kind === 'conflict') throw new UnauthorizedException('Conflicting credentials');
     if (apiKey.kind === 'key') {
       // Never the default-password gate: a key is not a sign-in and cannot change a password (C3).
       request.user = await this.authenticator.authenticateApiKey(apiKey.token, request.ip ?? null);
+      // Apply before interceptors so merge-alias book access sees unlock state.
+      applyPrivateLibraryUnlock(request.user, request.cookies);
       return true;
     }
 
@@ -76,6 +84,9 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       }
     }
 
+    const request = context.switchToHttp().getRequest<{ cookies?: Record<string, string | undefined> }>();
+    // Apply in the guard so unlock is visible to every later interceptor and handler.
+    applyPrivateLibraryUnlock(user, request.cookies);
     return user;
   }
 }

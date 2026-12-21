@@ -103,4 +103,31 @@ describe('LibraryScopeService', () => {
     expect(await service.visibleIdsOrAllForUserId(1)).toBeNull();
     expect(await service.visibleIdsOrAllForUserId(5)).toEqual([1, 2]);
   });
+
+  it('excludes password-protected libraries while locked, then includes them after unlock', async () => {
+    const { service, repo } = makeService();
+    const locked = { ...regular, privateLibrariesUnlocked: false };
+    const unlocked = { ...regular, privateLibrariesUnlocked: true };
+
+    await service.visibleIds(locked, true);
+    expect(repo.findGrantedLevels).toHaveBeenLastCalledWith(5, undefined, { excludePasswordProtected: true });
+
+    await service.visibleIds(unlocked, true);
+    expect(repo.findGrantedLevels).toHaveBeenLastCalledWith(5, undefined, {});
+  });
+
+  it('always excludes password-protected libraries when asked, even after unlock', async () => {
+    const { service, repo } = makeService();
+    const unlocked = { ...regular, privateLibrariesUnlocked: true };
+    const unlockedSuperuser = { ...superuser, privateLibrariesUnlocked: true };
+
+    await service.visibleIds(unlocked, 'always');
+    expect(repo.findGrantedLevels).toHaveBeenLastCalledWith(5, undefined, { excludePasswordProtected: true });
+
+    await service.visibleIds(unlockedSuperuser, 'always');
+    expect(repo.findAllIds).toHaveBeenLastCalledWith({ excludePasswordProtected: true });
+
+    expect(await service.visibleIdsOrAll(unlockedSuperuser, 'always')).toEqual(ALL_LIBRARIES);
+    expect(repo.findAllIds).toHaveBeenLastCalledWith({ excludePasswordProtected: true });
+  });
 });

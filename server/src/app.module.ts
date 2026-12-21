@@ -260,9 +260,11 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     BookGenerationModule,
   ],
   providers: [
+    // Unlock must run before merge-alias book access checks, or password-protected targets 404
+    // while the private-library cookie is still unread on RequestUser.
+    { provide: APP_INTERCEPTOR, useClass: PrivateLibraryUnlockInterceptor },
     // Before the audit interceptor, so an audited route records the book the request now lands on.
     { provide: APP_INTERCEPTOR, useClass: MergedBookAliasInterceptor },
-    { provide: APP_INTERCEPTOR, useClass: PrivateLibraryUnlockInterceptor },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     ...GLOBAL_GUARDS.map((useClass) => ({ provide: APP_GUARD, useClass })),
   ],

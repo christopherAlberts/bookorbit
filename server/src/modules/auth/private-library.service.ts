@@ -9,7 +9,8 @@ import { DB } from '../../db/db.module';
 import * as schema from '../../db/schema';
 import type { PrivateLibraryUnlockStatus } from '@bookorbit/types';
 
-const PRIVATE_LIBRARY_COOKIE_NAME = 'private_library_unlocked';
+import { PRIVATE_LIBRARY_COOKIE_NAME } from '../../common/utils/private-library-unlock.utils';
+
 const PRIVATE_LIBRARY_COOKIE_TTL_HOURS = 4;
 const MIN_PASSWORD_LENGTH = 8;
 

@@ -14,6 +14,17 @@ function serveUrl(bookId: number, assetId: string): string {
   return `/api/v1/audiobooks/${bookId}/assets/${assetId}/content`
 }
 
+/**
+ * Map on-disk audiobook formats to a codec string Howler/Chrome recognize.
+ * Chrome's canPlayType returns "" for audio/m4b and audio/x-m4b even though the
+ * same bitstream is audio/mp4; Howler gates HTML5 load on that result.
+ */
+export function howlerFormat(bookFormat: string): string {
+  const fmt = bookFormat.toLowerCase()
+  if (fmt === 'm4b') return 'mp4'
+  return fmt
+}
+
 export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (assetId: string) => void) {
   const currentIndex = ref(0)
   const isPlaying = ref(false)
@@ -37,13 +48,14 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
 
   function buildHowl(index: number, allowRecovery = true): Howl {
     const file = files[index]!
-    const fmt = file.format?.toLowerCase() ?? 'm4b'
+    const fmt = howlerFormat(file.format ?? 'm4b')
     let recovering = false
     const howl = new Howl({
       src: [serveUrl(bookId, file.assetId)],
       format: [fmt],
       html5: true,
-      preload: false,
+      // metadata (not false) keeps Chrome HTML5 readyState progressing for large m4b streams
+      preload: 'metadata',
       rate: playbackRate,
       volume: playbackVolume,
       onend() {
@@ -67,6 +79,12 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
         if (index === currentIndex.value) {
           duration.value = howl.duration()
         }
+      },
+      onplayerror(_id: number, err: unknown) {
+        if (index !== currentIndex.value || howls.get(file.assetId) !== howl || destroyed) return
+        isPlaying.value = false
+        playRequested = false
+        loadError.value = typeof err === 'string' ? err : 'Playback failed'
       },
       onloaderror(_id: number, err: unknown) {
         if (index !== currentIndex.value || howls.get(file.assetId) !== howl || destroyed || recovering) return
@@ -178,13 +196,18 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     const h = currentHowl()
     if (!h) return
     playRequested = true
+    loadError.value = null
     if (recoveryPending) return
-    if (h.state() === 'unloaded') {
-      h.once('load', () => h.play())
-      h.load()
-    } else {
-      h.play()
+    const state = h.state()
+    if (state === 'unloaded' || state === 'loading') {
+      h.once('load', () => {
+        if (destroyed || recoveryPending || !playRequested || currentHowl() !== h) return
+        h.play()
+      })
+      if (state === 'unloaded') h.load()
+      return
     }
+    h.play()
   }
 
   function pause() {

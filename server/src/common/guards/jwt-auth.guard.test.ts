@@ -95,6 +95,19 @@ describe('JwtAuthGuard', () => {
     expect(passport).not.toHaveBeenCalled();
   });
 
+  it('applies the private-library unlock cookie on API-key auth before interceptors run', async () => {
+    const keyUser = makeUser({ authenticationMethod: 'api_key' });
+    const authenticator = { authenticateApiKey: vi.fn().mockResolvedValue(keyUser) };
+    const guard = makeGuard({ getAllAndOverride: vi.fn() }, authenticator);
+    const request: Record<string, unknown> = {
+      headers: { 'x-api-key': KEY },
+      cookies: { private_library_unlocked: 'true' },
+    };
+
+    await expect(guard.canActivate(makeContext('http', request))).resolves.toBe(true);
+    expect(keyUser.privateLibrariesUnlocked).toBe(true);
+  });
+
   it('refuses two credentials that disagree instead of choosing one', async () => {
     const authenticator = { authenticateApiKey: vi.fn() };
     const guard = makeGuard({ getAllAndOverride: vi.fn() }, authenticator);
@@ -151,6 +164,23 @@ describe('JwtAuthGuard', () => {
     expect(() =>
       guard.handleRequest(undefined, makeUser({ isDefaultPassword: true, authenticationMethod: 'oidc' }), undefined, makeContext()),
     ).not.toThrow();
+  });
+
+  it('applies the private-library unlock cookie on JWT auth before interceptors run', () => {
+    const reflector = { getAllAndOverride: vi.fn() };
+    const guard = makeGuard(reflector);
+    const user = makeUser();
+    const context = makeContext('http', { headers: {}, cookies: { private_library_unlocked: 'true' } });
+
+    expect(guard.handleRequest(undefined, user, undefined, context).privateLibrariesUnlocked).toBe(true);
+  });
+
+  it('leaves private libraries locked when the unlock cookie is absent', () => {
+    const reflector = { getAllAndOverride: vi.fn() };
+    const guard = makeGuard(reflector);
+    const user = makeUser({ privateLibrariesUnlocked: true });
+
+    expect(guard.handleRequest(undefined, user, undefined, makeContext()).privateLibrariesUnlocked).toBe(false);
   });
 });
 

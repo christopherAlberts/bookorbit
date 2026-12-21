@@ -129,7 +129,8 @@ export class DashboardWidgetService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async getLibraryIds(user: RequestUser, place?: LibraryVisibilityPlace): Promise<number[]> {
-    const libraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    // Always exclude password-protected libraries from the dashboard, even when unlocked.
+    const libraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
     return place ? withoutHiddenLibraries(libraryIds, user, place) : libraryIds;
   }
 
