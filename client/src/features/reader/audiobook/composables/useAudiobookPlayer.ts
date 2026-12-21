@@ -33,6 +33,8 @@ const error = ref<string | null>(null)
 
 const bookId = ref<number | null>(null)
 const fileId = ref<number | null>(null)
+/** Reader route `?format=` value needed to remount AudiobookReaderView (not epub). */
+const fileFormat = ref<string | null>(null)
 const libraryId = ref<number | null>(null)
 const fromPasswordProtectedLibrary = ref(false)
 const trackingEnabled = ref(true)
@@ -289,6 +291,7 @@ function destroyEngine({ clearMetadata = true, bumpGeneration = true }: { clearM
   if (clearMetadata) {
     bookId.value = null
     fileId.value = null
+    fileFormat.value = null
     libraryId.value = null
     fromPasswordProtectedLibrary.value = false
     title.value = ''
@@ -403,7 +406,22 @@ function initQueue(startAssetId: string, startPosition: number, files: AudioFile
 
 function resolveLibraryProtection(detailLibraryId: number): boolean {
   const lib = libraries.value.find((entry) => entry.id === detailLibraryId)
-  return Boolean(lib?.passwordProtected)
+  // Libraries may still be loading when a book opens directly; treat unknown as unprotected
+  // until the list arrives (see watch below).
+  if (!lib) return false
+  return Boolean(lib.passwordProtected)
+}
+
+function resolveFileFormat(detailRes: BookDetail, nextFileId: number, manifestRes: AudiobookManifest): string {
+  const fromDetail = detailRes.files.find((file) => file.id === nextFileId)?.format
+  if (fromDetail) return fromDetail
+  const fromManifest = manifestRes.assets.find((asset) => asset.fileId === nextFileId)?.format ?? manifestRes.assets[0]?.format
+  return fromManifest || 'm4b'
+}
+
+function refreshLibraryProtectionFlag() {
+  if (!isActive.value || libraryId.value == null) return
+  fromPasswordProtectedLibrary.value = resolveLibraryProtection(libraryId.value)
 }
 
 function play() {
@@ -685,6 +703,7 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
     detail.value = detailRes
     manifest.value = manifestRes
     libraryId.value = detailRes.libraryId
+    fileFormat.value = resolveFileFormat(detailRes, nextFileId, manifestRes)
     fromPasswordProtectedLibrary.value = resolveLibraryProtection(detailRes.libraryId)
     title.value = manifestRes.book.title || detailRes.title || detailRes.folderPath.split('/').pop() || 'Untitled'
     authors.value = detailRes.authors.map((author) => author.name)
@@ -747,7 +766,9 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
  * Stop playback when private libraries are locked and the active book belongs to one.
  */
 function stopIfPrivateLibraryLocked() {
-  if (!isActive.value || !fromPasswordProtectedLibrary.value) return
+  if (!isActive.value || libraryId.value == null) return
+  refreshLibraryProtectionFlag()
+  if (!fromPasswordProtectedLibrary.value) return
   stop()
 }
 
@@ -761,6 +782,15 @@ watch(title, (newTitle) => {
   }
 })
 
+// Book may open before useLibraries() has fetched; re-resolve once the list lands.
+watch(
+  libraries,
+  () => {
+    refreshLibraryProtectionFlag()
+  },
+  { deep: true },
+)
+
 export function useAudiobookPlayer() {
   return {
     isActive,
@@ -770,6 +800,7 @@ export function useAudiobookPlayer() {
     error,
     bookId,
     fileId,
+    fileFormat,
     libraryId,
     title,
     authors,

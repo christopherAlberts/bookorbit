@@ -82,6 +82,7 @@ const mocks = vi.hoisted(() => {
   return {
     howls,
     MockHowl,
+    libraries: null as unknown as import('vue').Ref<Array<{ id: number; name: string; passwordProtected: boolean }>>,
     api: vi.fn<(input: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>>(),
     requestAudioFocus: vi.fn<(owner: string) => void>(),
     registerAudioFocusOwner: vi.fn<(owner: string, pause: () => void) => void>(),
@@ -102,9 +103,13 @@ vi.mock('@/features/book/composables/useCoverVersions', () => ({
 vi.mock('@/features/book/lib/cover-fill-artwork', () => ({
   createCoverFillArtworkUrl: mocks.createCoverFillArtworkUrl,
 }))
-vi.mock('@/features/library/composables/useLibraries', () => ({
-  useLibraries: () => ({ libraries: ref([{ id: 1, name: 'Lib', passwordProtected: true }]) }),
-}))
+vi.mock('@/features/library/composables/useLibraries', async () => {
+  const { ref } = await import('vue')
+  mocks.libraries = ref([{ id: 1, name: 'Lib', passwordProtected: true }])
+  return {
+    useLibraries: () => ({ libraries: mocks.libraries }),
+  }
+})
 vi.mock('../useAudioSettings', () => ({
   useAudioSettings: () => ({
     playbackSpeed: ref(1),
@@ -243,6 +248,7 @@ describe('useAudiobookPlayer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.howls.length = 0
+    mocks.libraries.value = [{ id: 1, name: 'Lib', passwordProtected: true }]
     useAudiobookPlayer().stop()
     stubApis()
   })
@@ -268,6 +274,14 @@ describe('useAudiobookPlayer', () => {
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     expect(mocks.howls).toHaveLength(howlCountAfterPlay)
     expect(player.isPlaying.value).toBe(true)
+    expect(player.fileFormat.value).toBe('m4b')
+  })
+
+  it('stores the audio file format for mini-player navigation back to the reader', async () => {
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    expect(player.fileFormat.value).toBe('m4b')
   })
 
   it('switches books by destroying the previous queue before loading the next', async () => {
@@ -309,6 +323,24 @@ describe('useAudiobookPlayer', () => {
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
     expect(player.isActive.value).toBe(true)
+
+    player.stopIfPrivateLibraryLocked()
+    expect(player.isActive.value).toBe(false)
+  })
+
+  it('re-resolves password protection after libraries load for a book opened early', async () => {
+    mocks.libraries.value = []
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    expect(player.isActive.value).toBe(true)
+
+    // Libraries were empty at open time, so lock should not stop yet.
+    player.stopIfPrivateLibraryLocked()
+    expect(player.isActive.value).toBe(true)
+
+    mocks.libraries.value = [{ id: 1, name: 'Lib', passwordProtected: true }]
+    await flushPromises()
 
     player.stopIfPrivateLibraryLocked()
     expect(player.isActive.value).toBe(false)

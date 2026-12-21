@@ -256,6 +256,26 @@ describe('AudiobookReaderView', () => {
     expect(mocks.detachFullPlayer).toHaveBeenCalledOnce()
   })
 
+  it('re-attaches to an already-playing session by calling open again without errors', async () => {
+    mocks.open.mockResolvedValue(undefined)
+    const first = await mountView()
+    first.unmount()
+    wrapper = null
+    expect(mocks.detachFullPlayer).toHaveBeenCalledOnce()
+
+    vi.clearAllMocks()
+    mocks.open.mockResolvedValue(undefined)
+    const second = await mountView()
+    expect(mocks.attachFullPlayer).toHaveBeenCalledOnce()
+    expect(mocks.open).toHaveBeenCalledWith({
+      bookId: BOOK_ID,
+      fileId: FILE_ID,
+      trackingEnabled: true,
+      startAtMs: null,
+    })
+    expect(second.text()).toContain('The Long Orbit')
+  })
+
   it('draws the cover and backdrop from the audio slot, versioned by coverVersion', async () => {
     const view = await mountView()
 
