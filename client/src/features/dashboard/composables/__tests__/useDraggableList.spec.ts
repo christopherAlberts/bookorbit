@@ -7,11 +7,11 @@ function dragEvent(overrides: Partial<DragEvent> = {}): DragEvent {
   const dataTransfer = {
     effectAllowed: 'none',
     dropEffect: 'none',
-    setData: vi.fn(),
-    getData: vi.fn(),
+    setData: vi.fn<(format: string, data: string) => void>(),
+    getData: vi.fn<(format: string) => string>(),
   }
   return {
-    preventDefault: vi.fn(),
+    preventDefault: vi.fn<() => void>(),
     dataTransfer,
     ...overrides,
   } as unknown as DragEvent

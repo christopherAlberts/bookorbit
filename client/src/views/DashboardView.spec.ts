@@ -184,7 +184,7 @@ describe('DashboardView library loading states', () => {
     mocks.libraries.value = [{ id: 7 } as Library]
     mocks.librariesLoaded.value = true
     mocks.scrollers = ref([{ id: '7', type: 'completed', label: 'Completed', enabled: true, order: 1, limit: 20, rows: 1 }]) as Ref<never[]>
-    const scrollIntoView = vi.fn()
+    const scrollIntoView = vi.fn<() => void>()
     const querySpy = vi.spyOn(document, 'querySelector').mockReturnValue({ scrollIntoView } as unknown as Element)
     wrapper = await mountView()
 

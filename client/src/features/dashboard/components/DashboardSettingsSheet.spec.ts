@@ -495,11 +495,16 @@ describe('DashboardSettingsSheet', () => {
 
     const rows = wrapper.findAll('[data-testid="shelf-reorder-row"]')
     const firstType = rows[0]?.find('select').element.value
-    const dataTransfer = { effectAllowed: 'none', dropEffect: 'none', setData: vi.fn(), getData: vi.fn() }
+    const dataTransfer = {
+      effectAllowed: 'none',
+      dropEffect: 'none',
+      setData: vi.fn<(format: string, data: string) => void>(),
+      getData: vi.fn<(format: string) => string>(),
+    }
 
     await rows[0]?.find('[data-testid="shelf-drag-handle"]').trigger('dragstart', { dataTransfer })
-    await rows[2]?.trigger('dragover', { dataTransfer, preventDefault: vi.fn() })
-    await rows[2]?.trigger('drop', { dataTransfer, preventDefault: vi.fn() })
+    await rows[2]?.trigger('dragover', { dataTransfer, preventDefault: vi.fn<() => void>() })
+    await rows[2]?.trigger('drop', { dataTransfer, preventDefault: vi.fn<() => void>() })
     await nextTick()
 
     expect(wrapper.findAll('[data-testid="shelf-reorder-row"]')[2]?.find('select').element.value).toBe(firstType)
@@ -558,10 +563,15 @@ describe('DashboardSettingsSheet', () => {
       ?.trigger('click')
 
     const rows = wrapper.findAll('[data-testid="widget-reorder-row"]')
-    const dataTransfer = { effectAllowed: 'none', dropEffect: 'none', setData: vi.fn(), getData: vi.fn() }
+    const dataTransfer = {
+      effectAllowed: 'none',
+      dropEffect: 'none',
+      setData: vi.fn<(format: string, data: string) => void>(),
+      getData: vi.fn<(format: string) => string>(),
+    }
 
     await rows[0]?.find('[data-testid="widget-drag-handle"]').trigger('dragstart', { dataTransfer })
-    await rows[2]?.trigger('drop', { dataTransfer, preventDefault: vi.fn() })
+    await rows[2]?.trigger('drop', { dataTransfer, preventDefault: vi.fn<() => void>() })
     await nextTick()
 
     expect(widgetRowLabels(wrapper).slice(0, 3)).toEqual([
