@@ -17,6 +17,11 @@ export type ReadingSessionType = 'read' | 'tts' | 'listen'
 export interface ReadingSessionOptions {
   trackingEnabled?: MaybeRef<boolean>
   sessionType?: ReadingSessionType
+  /**
+   * When false, skip `onUnmounted` cleanup so a persistent owner (audiobook player)
+   * can call `dispose()` itself. Defaults to true.
+   */
+  autoDisposeOnUnmount?: boolean
 }
 
 export function useReadingSession(bookFileId: number, getProgress: () => ProgressSnapshot, options: ReadingSessionOptions = {}) {
@@ -175,12 +180,16 @@ export function useReadingSession(bookFileId: number, getProgress: () => Progres
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('beforeunload', onBeforeUnload)
 
-  onUnmounted(() => {
+  function dispose() {
     endSession()
     stopElapsedInterval()
     document.removeEventListener('visibilitychange', onVisibilityChange)
     window.removeEventListener('beforeunload', onBeforeUnload)
-  })
+  }
 
-  return { onActivity, endSession, elapsedMinutes }
+  if (options.autoDisposeOnUnmount !== false) {
+    onUnmounted(dispose)
+  }
+
+  return { onActivity, endSession, elapsedMinutes, dispose }
 }
