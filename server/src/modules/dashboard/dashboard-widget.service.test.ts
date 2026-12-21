@@ -77,7 +77,7 @@ describe('DashboardWidgetService', () => {
       const result = await service.getReadingGoal(user);
 
       const year = new Date().getUTCFullYear();
-      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
       expect(widgetRepo.countCompletedBooks).toHaveBeenCalledWith(42, [1, 2], `${year}-01-01`, `${year + 1}-01-01`, EMPTY_CONTENT_FILTER_RULES);
       expect(result).toEqual({
         goalBooks: 24,
@@ -121,9 +121,24 @@ describe('DashboardWidgetService', () => {
 
       const result = await service.getCurrentlyReading(user);
 
-      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
       expect(widgetRepo.getCurrentlyReadingBooks).toHaveBeenCalledWith(7, [3, 5], EMPTY_CONTENT_FILTER_RULES);
       expect(result).toEqual(mockData);
+    });
+
+    it('always excludes password-protected libraries, even when the session is unlocked', async () => {
+      const { service, widgetRepo, libraryService } = makeService();
+      const user = makeUser({ id: 7, privateLibrariesUnlocked: true });
+      libraryService.findAccessibleLibraryIds.mockResolvedValue([3]);
+      widgetRepo.getCurrentlyReadingBooks.mockResolvedValue({
+        books: [{ bookId: 10, title: 'Public ebook', authors: ['Author'], progress: 20, hasCover: true }],
+      });
+
+      const result = await service.getCurrentlyReading(user);
+
+      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
+      expect(widgetRepo.getCurrentlyReadingBooks).toHaveBeenCalledWith(7, [3], EMPTY_CONTENT_FILTER_RULES);
+      expect(result.books.map((book) => book.bookId)).toEqual([10]);
     });
 
     it('intersects widget queries with the saved dashboard library selection', async () => {
@@ -307,7 +322,7 @@ describe('DashboardWidgetService', () => {
 
       const result = await service.getReadingStreak(user);
 
-      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
       expect(widgetRepo.getReadingStreak).toHaveBeenCalledWith(99, [1, 2], expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), EMPTY_CONTENT_FILTER_RULES);
       expect(result).toEqual(mockData);
     });
@@ -329,7 +344,7 @@ describe('DashboardWidgetService', () => {
 
       const result = await service.getLibraryOverview(user);
 
-      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
       expect(widgetRepo.getLibraryOverview).toHaveBeenCalledWith([10], expect.any(Date), EMPTY_CONTENT_FILTER_RULES);
       expect(result).toEqual(mockData);
     });

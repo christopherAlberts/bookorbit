@@ -171,6 +171,19 @@ describe('LibraryService', () => {
     ).resolves.toEqual([3, 4]);
   });
 
+  it('findAccessibleLibraryIds can always exclude password-protected libraries after unlock', async () => {
+    scopeRepo.findGrantedLevels.mockResolvedValue([{ id: 3, accessLevel: 'viewer' }]);
+
+    await expect(
+      service.findAccessibleLibraryIds(
+        { id: 42, isSuperuser: false, privateLibrariesUnlocked: true, contentFilters: EMPTY_CONTENT_FILTER_RULES } as any,
+        'always',
+      ),
+    ).resolves.toEqual([3]);
+
+    expect(scopeRepo.findGrantedLevels).toHaveBeenCalledWith(42, undefined, { excludePasswordProtected: true });
+  });
+
   it('assertPasswordUnlocked allows open libraries and refuses locked private ones', async () => {
     libraryRepo.isPasswordProtected.mockResolvedValueOnce(false);
     await expect(service.assertPasswordUnlocked({ id: 1, isSuperuser: false } as any, 7)).resolves.toBeUndefined();
