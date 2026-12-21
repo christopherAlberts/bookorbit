@@ -3,9 +3,9 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import AudiobookMiniPlayer from '../AudiobookMiniPlayer.vue'
 
-const push = vi.fn()
-const togglePlay = vi.fn()
-const dismiss = vi.fn()
+const push = vi.fn<(to: unknown) => Promise<void>>()
+const togglePlay = vi.fn<() => void>()
+const dismiss = vi.fn<() => void>()
 
 const state = {
   isActive: ref(false),

@@ -55,7 +55,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({
     back: vi.fn<() => void>(),
     replace: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-    push: vi.fn(),
+    push: vi.fn<(to: unknown) => Promise<void>>(),
   }),
 }))
 

@@ -85,13 +85,13 @@ const mocks = vi.hoisted(() => {
     api: vi.fn<(input: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>>(),
     requestAudioFocus: vi.fn<(owner: string) => void>(),
     registerAudioFocusOwner: vi.fn<(owner: string, pause: () => void) => void>(),
-    coverUrl: vi.fn().mockReturnValue('/cover.jpg'),
-    createCoverFillArtworkUrl: vi.fn().mockResolvedValue(null),
+    coverUrl: vi.fn<(...args: unknown[]) => string>().mockReturnValue('/cover.jpg'),
+    createCoverFillArtworkUrl: vi.fn<(...args: unknown[]) => Promise<string | null>>().mockResolvedValue(null),
   }
 })
 
 vi.mock('howler', () => ({ Howl: mocks.MockHowl }))
-vi.mock('@/lib/api', () => ({ api: mocks.api, refreshAccessToken: vi.fn() }))
+vi.mock('@/lib/api', () => ({ api: mocks.api, refreshAccessToken: vi.fn<() => Promise<string>>() }))
 vi.mock('@/lib/audio-focus', () => ({
   registerAudioFocusOwner: mocks.registerAudioFocusOwner,
   requestAudioFocus: mocks.requestAudioFocus,
@@ -111,7 +111,7 @@ vi.mock('../useAudioSettings', () => ({
     volume: ref(1),
     skipBackSeconds: ref(15),
     skipForwardSeconds: ref(30),
-    init: vi.fn().mockResolvedValue(undefined),
+    init: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     setPlaybackSpeed: vi.fn<(rate: number) => void>(),
     setVolume: vi.fn<(vol: number) => void>(),
     setSkipBackSeconds: vi.fn<(secs: number) => void>(),
@@ -124,7 +124,7 @@ vi.mock('../useAudioProgress', () => ({
     resumePosition: ref(0),
     revision: ref(0),
     loaded: ref(true),
-    load: vi.fn().mockResolvedValue(undefined),
+    load: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     update: vi.fn<(assetId: string, positionSeconds: number) => void>(),
     flush: vi.fn<() => void>(),
   }),
@@ -139,9 +139,9 @@ vi.mock('../../../shared/composables/useReadingSession', () => ({
 }))
 vi.mock('@/services/storage', () => ({
   storage: {
-    get: vi.fn().mockReturnValue([]),
-    set: vi.fn(),
-    remove: vi.fn(),
+    get: vi.fn<(key: string, fallback?: unknown) => unknown>().mockReturnValue([]),
+    set: vi.fn<(key: string, value: unknown) => void>(),
+    remove: vi.fn<(key: string) => void>(),
   },
 }))
 
