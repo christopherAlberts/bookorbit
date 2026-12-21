@@ -155,6 +155,28 @@ import { useAudiobookPlayer } from '../useAudiobookPlayer'
 const BOOK_ID = 42
 const FILE_ID = 99
 
+const mediaSessionHandlers = new Map<string, (() => void) | null>()
+const setActionHandler = vi.fn<(action: string, handler: (() => void) | null) => void>((action, handler) => {
+  mediaSessionHandlers.set(action, handler)
+})
+
+function installMediaSessionMock() {
+  mediaSessionHandlers.clear()
+  setActionHandler.mockClear()
+  class FakeMediaMetadata {
+    constructor(public readonly data: unknown) {}
+  }
+  vi.stubGlobal('MediaMetadata', FakeMediaMetadata)
+  Object.defineProperty(navigator, 'mediaSession', {
+    configurable: true,
+    value: {
+      setActionHandler,
+      playbackState: 'none',
+      metadata: null as FakeMediaMetadata | null,
+    },
+  })
+}
+
 function bookDetail(): BookDetail {
   return {
     id: BOOK_ID,
@@ -249,6 +271,7 @@ describe('useAudiobookPlayer', () => {
     vi.clearAllMocks()
     mocks.howls.length = 0
     mocks.libraries.value = [{ id: 1, name: 'Lib', passwordProtected: true }]
+    installMediaSessionMock()
     useAudiobookPlayer().stop()
     stubApis()
   })
@@ -282,6 +305,65 @@ describe('useAudiobookPlayer', () => {
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
     expect(player.fileFormat.value).toBe('m4b')
+  })
+
+  it('binds lock-screen prev/next track actions to second-based skip, not track changes', async () => {
+    const audioFileIdB = 100
+    const multi = bookDetail()
+    multi.files = [
+      ...multi.files,
+      {
+        id: audioFileIdB,
+        role: 'content',
+        format: 'm4b',
+        filename: 'orbit-2.m4b',
+        sizeBytes: 100,
+        absolutePath: '/books/Orbit/orbit-2.m4b',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: 600,
+      },
+    ]
+    const man = manifest()
+    man.assets = [
+      { assetId: 'a1', fileId: FILE_ID, sequence: 0, format: 'm4b', durationMs: 600_000, sizeBytes: 100, etag: 'e1' },
+      { assetId: 'a2', fileId: audioFileIdB, sequence: 1, format: 'm4b', durationMs: 600_000, sizeBytes: 100, etag: 'e2' },
+    ]
+    man.totalDurationMs = 1_200_000
+    stubApis(multi, man)
+
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    mocks.howls[0]!.emitLoad()
+    setActionHandler.mockClear()
+    mediaSessionHandlers.clear()
+
+    // Re-attach registers media session handlers without restarting audio.
+    player.attachFullPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    player.seekToAbsoluteSeconds(120)
+    expect(player.currentFileIndex.value).toBe(0)
+    expect(player.absolutePositionSeconds.value).toBe(120)
+
+    expect(setActionHandler).toHaveBeenCalledWith('previoustrack', expect.any(Function))
+    expect(setActionHandler).toHaveBeenCalledWith('nexttrack', expect.any(Function))
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function))
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function))
+
+    const previousTrack = mediaSessionHandlers.get('previoustrack')
+    const nextTrackHandler = mediaSessionHandlers.get('nexttrack')
+    const seekBackward = mediaSessionHandlers.get('seekbackward')
+    const seekForward = mediaSessionHandlers.get('seekforward')
+    expect(previousTrack).toBe(seekBackward)
+    expect(nextTrackHandler).toBe(seekForward)
+
+    previousTrack?.()
+    expect(player.currentFileIndex.value).toBe(0)
+    expect(player.absolutePositionSeconds.value).toBe(105)
+
+    nextTrackHandler?.()
+    expect(player.currentFileIndex.value).toBe(0)
+    expect(player.absolutePositionSeconds.value).toBe(135)
   })
 
   it('keeps the audio format when the book also has an EPUB (paired ebook+audiobook)', async () => {

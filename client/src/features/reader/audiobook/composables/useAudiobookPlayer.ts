@@ -175,10 +175,12 @@ function registerMediaSessionHandlers() {
   if (!('mediaSession' in navigator)) return
   navigator.mediaSession.setActionHandler('play', togglePlay)
   navigator.mediaSession.setActionHandler('pause', togglePlay)
+  // Lock screens and Bluetooth remotes often only expose prev/next track buttons.
+  // Bind both seek* and *track actions to second-based skip so they never jump chapters/files.
   navigator.mediaSession.setActionHandler('seekbackward', skipBack)
   navigator.mediaSession.setActionHandler('seekforward', skipForward)
-  navigator.mediaSession.setActionHandler('previoustrack', prevTrack)
-  navigator.mediaSession.setActionHandler('nexttrack', nextTrack)
+  navigator.mediaSession.setActionHandler('previoustrack', skipBack)
+  navigator.mediaSession.setActionHandler('nexttrack', skipForward)
   updateMediaPlaybackState()
 }
 
