@@ -284,6 +284,46 @@ describe('useAudiobookPlayer', () => {
     expect(player.fileFormat.value).toBe('m4b')
   })
 
+  it('keeps the audio format when the book also has an EPUB (paired ebook+audiobook)', async () => {
+    const audioFileId = 71
+    const paired = bookDetail()
+    paired.files = [
+      {
+        id: 10,
+        role: 'primary',
+        format: 'epub',
+        filename: 'orbit.epub',
+        sizeBytes: 200,
+        absolutePath: '/books/Orbit/orbit.epub',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: null,
+      },
+      {
+        id: audioFileId,
+        role: 'content',
+        format: 'm4b',
+        filename: 'orbit.m4b',
+        sizeBytes: 100,
+        absolutePath: '/books/Orbit/orbit.m4b',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: 600,
+      },
+    ]
+    const man = manifest()
+    man.assets[0]!.fileId = audioFileId
+    stubApis(paired, man)
+
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: audioFileId })
+    await flushPromises()
+
+    // Must resolve the audiobook file's format, not the primary EPUB, or mini-player
+    // navigate-back mounts the EPUB reader ("Failed to open EPUB").
+    expect(player.fileId.value).toBe(audioFileId)
+    expect(player.fileFormat.value).toBe('m4b')
+    expect(player.fileFormat.value).not.toBe('epub')
+  })
+
   it('switches books by destroying the previous queue before loading the next', async () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })

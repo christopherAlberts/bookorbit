@@ -109,6 +109,23 @@ describe('AudiobookMiniPlayer', () => {
     })
   })
 
+  it('navigates with audio format so paired ebook+audiobook titles do not open as EPUB', async () => {
+    state.isActive.value = true
+    // Book id/file id alone are not enough: ReaderView defaults ?format= to epub and shows
+    // "Failed to open EPUB" for audiobook files when format is omitted.
+    state.fileFormat.value = 'm4b'
+    const wrapper = mount(AudiobookMiniPlayer)
+    await flushPromises()
+
+    await wrapper.get('button[aria-label="reader.audiobook.openFullPlayer"]').trigger('click')
+    expect(push).toHaveBeenCalledWith({
+      name: 'reader',
+      params: { bookId: '7', fileId: '71' },
+      query: { format: 'm4b' },
+    })
+    expect(push.mock.calls[0]![0]).not.toMatchObject({ query: { format: 'epub' } })
+  })
+
   it('stops click propagation on control buttons so they do not open the full player', async () => {
     state.isActive.value = true
     const wrapper = mount(AudiobookMiniPlayer)
