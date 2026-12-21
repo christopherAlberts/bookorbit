@@ -284,6 +284,31 @@ describe('useLibraryCreator', () => {
     expect(creator.loading.value).toBe(false)
   })
 
+  it('includes passwordProtected when creating or editing a private library', async () => {
+    const { useLibraryCreator } = await import('../useLibraryCreator')
+    const creator = useLibraryCreator()
+    const created = makeLibrary({ id: 11, name: 'Private', passwordProtected: true })
+    apiMock.mockResolvedValueOnce(jsonResponse(created, 201))
+
+    creator.initCreate()
+    creator.form.name = 'Private'
+    creator.form.icon = 'Lock'
+    creator.form.folders = ['/private']
+    creator.form.passwordProtected = true
+
+    await expect(creator.save()).resolves.toEqual(created)
+    expect(JSON.parse(apiMock.mock.calls[0]?.[1]?.body as string)).toMatchObject({ passwordProtected: true })
+
+    const existing = makeLibrary({ id: 11, name: 'Private', passwordProtected: false })
+    creator.initEdit(existing)
+    creator.form.passwordProtected = true
+    apiMock.mockResolvedValueOnce(jsonResponse({ ...existing, passwordProtected: true }))
+
+    await expect(creator.save()).resolves.toMatchObject({ passwordProtected: true })
+    expect(apiMock.mock.calls.at(-1)?.[0]).toBe('/api/v1/libraries/11')
+    expect(JSON.parse(apiMock.mock.calls.at(-1)?.[1]?.body as string)).toMatchObject({ passwordProtected: true })
+  })
+
   it('trims user-entered values and surfaces save connection failures', async () => {
     const { useLibraryCreator } = await import('../useLibraryCreator')
     const creator = useLibraryCreator()

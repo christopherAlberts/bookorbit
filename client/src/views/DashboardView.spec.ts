@@ -23,8 +23,6 @@ const mocks = vi.hoisted(() => ({
   shelfLayout: null as unknown as Ref<string>,
   pruneDeletedSmartScopeScrollers: vi.fn<(ids: number[]) => void>(),
   maybeStartTour: vi.fn<() => void>(),
-  completedCount: null as unknown as Ref<number | null>,
-  reloadCompletedCount: vi.fn<() => Promise<void>>(),
 }))
 
 vi.mock('@/features/auth/composables/useAuth', () => ({
@@ -66,13 +64,6 @@ vi.mock('@/features/dashboard/composables/useDashboardLabels', () => ({
   useDashboardLabels: () => ({ shelfTitle: () => '' }),
 }))
 
-vi.mock('@/features/dashboard/composables/useDashboardCompletedCount', () => ({
-  useDashboardCompletedCount: () => ({
-    count: mocks.completedCount,
-    reload: mocks.reloadCompletedCount,
-  }),
-}))
-
 vi.mock('@/features/onboarding/composables/useOnboardingTour', () => ({
   useOnboardingTour: () => ({ maybeStartTour: mocks.maybeStartTour }),
 }))
@@ -98,12 +89,10 @@ describe('DashboardView library loading states', () => {
     mocks.smartScopesLoaded = ref(false)
     mocks.scrollers = ref([])
     mocks.shelfLayout = ref('wide')
-    mocks.completedCount = ref(null)
     mocks.fetchLibraries.mockReset().mockResolvedValue()
     mocks.fetchSmartScopes.mockReset().mockResolvedValue()
     mocks.pruneDeletedSmartScopeScrollers.mockReset()
     mocks.maybeStartTour.mockReset()
-    mocks.reloadCompletedCount.mockReset().mockResolvedValue()
   })
 
   afterEach(() => {
@@ -182,38 +171,41 @@ describe('DashboardView library loading states', () => {
     expect(wrapper.findComponent(DashboardSettingsSheet).props('open')).toBe(true)
   })
 
-  it('shows an emerald completed-count pill in the header once libraries are ready', async () => {
+  it('renders the widget row once libraries are ready so the Completed tile can appear there', async () => {
     mocks.libraries.value = [{ id: 7 } as Library]
     mocks.librariesLoaded.value = true
-    mocks.completedCount.value = 12
     wrapper = await mountView()
 
-    const pill = wrapper.get('[data-testid="dashboard-completed-count"]')
-    expect(pill.text()).toContain('12 completed')
-    expect(pill.classes()).toEqual(expect.arrayContaining(['border-emerald-500/35', 'bg-emerald-500/10', 'text-emerald-700']))
+    expect(wrapper.findComponent(DashboardWidgetRow).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dashboard-completed-count"]').exists()).toBe(false)
   })
 
-  it('hides the completed-count pill until libraries are ready or the count is available', async () => {
-    mocks.completedCount.value = 4
-    wrapper = await mountView()
-    expect(wrapper.find('[data-testid="dashboard-completed-count"]').exists()).toBe(false)
-
+  it('asks the Completed shelf into view when the Completed widget requests it', async () => {
     mocks.libraries.value = [{ id: 7 } as Library]
     mocks.librariesLoaded.value = true
-    mocks.completedCount.value = null
+    mocks.scrollers = ref([{ id: '7', type: 'completed', label: 'Completed', enabled: true, order: 1, limit: 20, rows: 1 }]) as Ref<never[]>
+    const scrollIntoView = vi.fn()
+    const querySpy = vi.spyOn(document, 'querySelector').mockReturnValue({ scrollIntoView } as unknown as Element)
+    wrapper = await mountView()
+
+    wrapper.findComponent(DashboardWidgetRow).vm.$emit('scroll-to-completed')
     await flushPromises()
-    expect(wrapper.find('[data-testid="dashboard-completed-count"]').exists()).toBe(false)
+
+    expect(querySpy).toHaveBeenCalledWith('[data-dashboard-shelf="completed"]')
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    querySpy.mockRestore()
   })
 
-  it('reloads the completed count after dashboard settings are saved', async () => {
+  it('bumps the dashboard revision after settings are saved so widgets remount', async () => {
     mocks.libraries.value = [{ id: 7 } as Library]
     mocks.librariesLoaded.value = true
     wrapper = await mountView()
 
+    const before = wrapper.findComponent(DashboardWidgetRow).element
     wrapper.findComponent(DashboardSettingsSheet).vm.$emit('saved')
     await flushPromises()
 
-    expect(mocks.reloadCompletedCount).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(DashboardWidgetRow).element).not.toBe(before)
   })
 
   it('remounts a shelf when its row count changes so it refetches enough books', async () => {

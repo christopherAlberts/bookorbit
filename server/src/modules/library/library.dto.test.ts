@@ -49,6 +49,15 @@ describe('Library DTO validation', () => {
     expect(errors).toHaveLength(0);
   });
 
+  it('CreateLibraryDto and UpdateLibraryDto accept passwordProtected', async () => {
+    const base = { name: 'Private', icon: 'BookOpen', folders: ['/private'] };
+    expect(await hasErrors(plainToInstance(CreateLibraryDto, { ...base, passwordProtected: true }))).toBe(false);
+    expect(await hasErrors(plainToInstance(CreateLibraryDto, { ...base, passwordProtected: false }))).toBe(false);
+    expect(await hasErrors(plainToInstance(CreateLibraryDto, { ...base, passwordProtected: 'yes' }))).toBe(true);
+    expect(await hasErrors(plainToInstance(UpdateLibraryDto, { passwordProtected: true }))).toBe(false);
+    expect(await hasErrors(plainToInstance(UpdateLibraryDto, { passwordProtected: null }))).toBe(true);
+  });
+
   it('CreateLibraryDto requires a non-empty icon and UpdateLibraryDto rejects empty icons when provided', async () => {
     expect(await hasErrors(plainToInstance(CreateLibraryDto, { name: 'Sci-Fi', folders: ['/books/scifi'] }))).toBe(true);
     expect(await hasErrors(plainToInstance(CreateLibraryDto, { name: 'Sci-Fi', icon: '   ', folders: ['/books/scifi'] }))).toBe(true);

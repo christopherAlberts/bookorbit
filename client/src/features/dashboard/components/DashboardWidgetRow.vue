@@ -17,6 +17,9 @@ import ReadingDnaWidget from './widgets/ReadingDnaWidget.vue'
 import LongWaitWidget from './widgets/LongWaitWidget.vue'
 import DiversityScoreWidget from './widgets/DiversityScoreWidget.vue'
 import ReadingRhythmWidget from './widgets/ReadingRhythmWidget.vue'
+import CompletedCountWidget from './widgets/CompletedCountWidget.vue'
+
+const emit = defineEmits<{ 'scroll-to-completed': [] }>()
 
 const { widgets, enabledWidgets, saveWidgets } = useDashboardWidgets()
 
@@ -54,6 +57,7 @@ const widgetComponents: Record<WidgetType, Component> = {
   'long-wait': LongWaitWidget,
   'diversity-score': DiversityScoreWidget,
   'reading-rhythm': ReadingRhythmWidget,
+  completed: CompletedCountWidget,
 }
 
 type DashboardWidgetSize = '1x1' | '1x1.5'
@@ -71,6 +75,11 @@ const widgetLayout: Record<WidgetType, { size: DashboardWidgetSize }> = {
   'long-wait': { size: '1x1' },
   'diversity-score': { size: '1x1' },
   'reading-rhythm': { size: '1x1.5' },
+  completed: { size: '1x1' },
+}
+
+function handleWidgetScrollToShelf(type: WidgetType) {
+  if (type === 'completed') emit('scroll-to-completed')
 }
 
 const widgetSizeClass: Record<DashboardWidgetSize, string> = {
@@ -116,7 +125,11 @@ const widgetSizeClass: Record<DashboardWidgetSize, string> = {
         style="animation: dashboardWidgetFadeUp 0.35s ease both"
         :style="{ animationDelay: `${index * 80}ms` }"
       >
-        <component :is="widgetComponents[widget.type]" :size="widgetLayout[widget.type].size" />
+        <component
+          :is="widgetComponents[widget.type]"
+          :size="widgetLayout[widget.type].size"
+          @scroll-to-shelf="handleWidgetScrollToShelf(widget.type)"
+        />
         <!-- Drag handle — visible on card hover -->
         <div
           class="widget-drag-handle absolute right-2 top-2 flex h-6 w-6 cursor-grab items-center justify-center rounded-md text-muted-foreground opacity-0 transition-all duration-150 hover:bg-background/80 hover:opacity-100 group-hover/card:opacity-100 active:cursor-grabbing"

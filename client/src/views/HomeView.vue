@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onUnmounted, provide, ref, shallowRef, 
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { formatNumber } from '@/i18n/formatters'
-import { Bookmark, BookmarkCheck, BookOpen, FileSpreadsheet, Pencil, RefreshCw, Telescope, Upload, X } from '@lucide/vue'
+import { Bookmark, BookmarkCheck, BookOpen, FileSpreadsheet, Lock, Pencil, RefreshCw, Telescope, Upload, X } from '@lucide/vue'
 import VirtualBookGrid from '@/features/book/components/VirtualBookGrid.vue'
 import BookListRow from '@/features/book/components/BookListRow.vue'
 import VirtualBookTable from '@/features/book/components/VirtualBookTable.vue'
@@ -128,6 +128,7 @@ watch(prefs, () => {
 
 const { searchQuery, debouncedQuery, clearSearch } = useViewSearch()
 const mainRef = ref<HTMLElement | null>(null)
+const booksQueryEnabled = computed(() => !needsPrivateUnlock.value)
 
 const {
   booksProxy: books,
@@ -172,6 +173,7 @@ const {
   collapseEnabled: effectiveCollapseEnabled,
   collapseLinked: true,
   q: debouncedQuery,
+  enabled: booksQueryEnabled,
 })
 const { onLibraryUploadCompleted } = useLibraryUploadEvents()
 useScrollRestoreOnActivate(mainRef)
@@ -369,7 +371,7 @@ const {
   toggleFormat,
 } = useFilterTokens(filter)
 
-const { facets, refresh: refreshFacets } = useLibraryFacets(libraryId, filter, debouncedQuery)
+const { facets, refresh: refreshFacets } = useLibraryFacets(libraryId, filter, debouncedQuery, booksQueryEnabled)
 const formatFacets = computed(() => facets.value?.formats ?? [])
 const filterMatchCount = computed(() => facets.value?.workTotal ?? null)
 const filterValueCounts = computed(() => ({ format: Object.fromEntries(formatFacets.value.map((facet) => [facet.format, facet.workCount])) }))
@@ -395,16 +397,27 @@ watch(
   needsPrivateUnlock,
   async (needsUnlock) => {
     if (!needsUnlock) return
+    resetBooks()
     await fetchPrivateLibraryStatus()
     if (privateLibrariesUnlocked.value) return
     const unlocked = await requestUnlock()
     if (unlocked) {
       resetBooks()
       reloadAfterLibraryChange()
+      void refreshFacets()
     }
   },
   { immediate: true },
 )
+
+async function handleUnlockPrivateLibrary() {
+  const unlocked = await requestUnlock()
+  if (unlocked) {
+    resetBooks()
+    reloadAfterLibraryChange()
+    void refreshFacets()
+  }
+}
 
 function recountLibrary() {
   void refreshFacets()
@@ -425,6 +438,7 @@ const libraryCounts = computed<CountableEntity | undefined>(() =>
 const narrowedCount = computed(() => (isNarrowed.value ? (facets.value?.workTotal ?? null) : null))
 
 const headerFacts = computed<BrowseHeaderFact[]>(() => {
+  if (needsPrivateUnlock.value) return []
   const facts = bookCountFacts(libraryCounts.value, narrowedCount.value)
   if (sizeBytes.value !== null && sizeBytes.value > 0) facts.push({ key: 'size', text: formatBytes(sizeBytes.value) })
   const progress = libraryId.value !== null ? getProgress(libraryId.value) : undefined
@@ -440,6 +454,7 @@ const headerFacts = computed<BrowseHeaderFact[]>(() => {
 })
 
 const foldedCount = computed(() => {
+  if (needsPrivateUnlock.value) return undefined
   const value = narrowedCount.value ?? (libraryCounts.value ? entityCount(libraryCounts.value) : null)
   return value === null ? undefined : formatNumber(value)
 })
@@ -998,6 +1013,27 @@ defineOptions({ name: 'HomeView' })
 
       <main ref="mainRef" :class="effectiveViewMode === 'table' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'flex-1 min-h-0 overflow-y-auto'">
         <EntityNotFound v-if="libraryNotFound" :entity="t('views.entity.library')" />
+
+        <div
+          v-else-if="needsPrivateUnlock"
+          data-testid="private-library-locked"
+          class="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-24 text-center"
+        >
+          <div class="flex size-16 items-center justify-center rounded-full bg-primary/10">
+            <Lock :size="28" class="text-primary" aria-hidden="true" />
+          </div>
+          <div class="flex max-w-sm flex-col gap-1.5">
+            <h2 class="text-lg font-semibold text-foreground">{{ t('library.privateUnlock.title') }}</h2>
+            <p class="text-sm text-muted-foreground">{{ t('library.privateUnlock.description') }}</p>
+          </div>
+          <button
+            type="button"
+            class="inline-flex h-9 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            @click="handleUnlockPrivateLibrary"
+          >
+            {{ t('library.privateUnlock.unlock') }}
+          </button>
+        </div>
 
         <template v-else>
           <div v-if="error" class="text-sm text-destructive mb-4">{{ error }}</div>

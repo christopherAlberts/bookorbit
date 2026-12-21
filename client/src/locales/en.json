@@ -13612,7 +13612,8 @@
         "diversityScore": "Diversity Score",
         "libraryOverview": "Library Overview",
         "yearProjection": "Year Projection",
-        "longWait": "The Long Wait"
+        "longWait": "The Long Wait",
+        "completed": "Completed"
       },
       "shelfNames": {
         "recentlyAdded": "Recently Added",
@@ -13650,8 +13651,14 @@
         "option": "{count, plural, one {One row of books} other {# rows of books}}",
         "hint": "Set how many rows of books each shelf shows. Narrow screens show at most two."
       },
-      "reorderHintWidget": "Drag to reorder. Toggle to show or hide a widget.",
-      "reorderHintShelf": "Drag to reorder. Toggle to show or hide a shelf.",
+      "reorderHintWidget": "Drag the handle to reorder, or use the arrows. Toggle to show or hide a widget.",
+      "reorderHintShelf": "Drag the handle to reorder, or use the arrows. Toggle to show or hide a shelf.",
+      "dragShelf": "Drag to reorder shelf",
+      "dragWidget": "Drag to reorder widget",
+      "moveShelfUp": "Move shelf up",
+      "moveShelfDown": "Move shelf down",
+      "moveWidgetUp": "Move widget up",
+      "moveWidgetDown": "Move widget down",
       "smartScope": "Smart Scope",
       "noSmartScopes": "No Smart Scopes yet. Create one from the sidebar.",
       "addShelf": "Add shelf",
@@ -13762,6 +13769,12 @@
         "hours": "hours",
         "readCount": "{count} read",
         "daysLeft": "{count}d left"
+      },
+      "completed": {
+        "title": "Completed",
+        "label": "{count, plural, one {book finished} other {books finished}}",
+        "hint": "Tap to jump to your Completed shelf",
+        "scrollAria": "{count, plural, one {# completed book. Jump to Completed shelf} other {# completed books. Jump to Completed shelf}}"
       }
     }
   },

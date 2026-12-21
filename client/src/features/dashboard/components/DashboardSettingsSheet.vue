@@ -71,18 +71,67 @@ watch(
 )
 
 // ── Drag to reorder ──────────────────────────────────────────
-const { draggedIndex, dragOverIndex, onDragStart, onDragOver, onDrop, onDragEnd, moveUp, moveDown } = useDraggableList(draft)
+const { draggedIndex, dragOverIndex, onDragStart, onDragOver, onDragEnter, onDrop, onDragEnd, moveUp, moveDown } = useDraggableList(draft)
 
 const {
   draggedIndex: widgetDraggedIndex,
   dragOverIndex: widgetDragOverIndex,
   onDragStart: onWidgetDragStart,
   onDragOver: onWidgetDragOver,
+  onDragEnter: onWidgetDragEnter,
   onDrop: onWidgetDrop,
   onDragEnd: onWidgetDragEnd,
   moveUp: widgetMoveUp,
   moveDown: widgetMoveDown,
 } = useDraggableList(widgetDraft)
+
+function handleShelfDragStart(index: number, event: DragEvent) {
+  onDragStart(event, index)
+}
+
+function handleShelfDragOver(index: number, event: DragEvent) {
+  onDragOver(event, index)
+}
+
+function handleShelfDragEnter(index: number, event: DragEvent) {
+  onDragEnter(event, index)
+}
+
+function handleShelfDrop(index: number, event: DragEvent) {
+  onDrop(event, index)
+}
+
+function handleShelfMoveUp(index: number) {
+  moveUp(index)
+}
+
+function handleShelfMoveDown(index: number) {
+  moveDown(index)
+}
+
+function handleWidgetDragStart(index: number, event: DragEvent) {
+  onWidgetDragStart(event, index)
+}
+
+function handleWidgetDragOver(index: number, event: DragEvent) {
+  onWidgetDragOver(event, index)
+}
+
+function handleWidgetDragEnter(index: number, event: DragEvent) {
+  onWidgetDragEnter(event, index)
+}
+
+function handleWidgetDrop(index: number, event: DragEvent) {
+  onWidgetDrop(event, index)
+}
+
+function handleWidgetMoveUp(index: number) {
+  widgetMoveUp(index)
+}
+
+function handleWidgetMoveDown(index: number) {
+  widgetMoveDown(index)
+}
 // ── Add / Remove ─────────────────────────────────────────────
 const ALL_TYPES: ScrollerType[] = [
   'continue-reading',
@@ -378,37 +427,48 @@ function handleCancel() {
             <div
               v-for="(scroller, index) in draft"
               :key="scroller.id"
-              draggable="true"
+              data-testid="shelf-reorder-row"
               class="rounded-lg border border-border bg-card transition-all duration-150"
               :class="{
                 'border-primary/50 bg-primary/5 shadow-sm': dragOverIndex === index && draggedIndex !== index,
                 'opacity-40': draggedIndex === index,
               }"
-              @dragstart="onDragStart(index)"
-              @dragover="onDragOver($event, index)"
-              @drop="onDrop(index)"
-              @dragend="onDragEnd"
+              @dragover="(event) => handleShelfDragOver(index, event)"
+              @dragenter="(event) => handleShelfDragEnter(index, event)"
+              @drop="(event) => handleShelfDrop(index, event)"
             >
               <!-- Main row -->
               <div class="flex items-center gap-3 px-3 py-2.5">
-                <!-- Drag handle (desktop) + up/down arrows (mobile fallback) -->
+                <!-- Drag handle + up/down arrows (always available so touch and desktop both work) -->
                 <div class="flex shrink-0 flex-col items-center">
                   <button
-                    class="touch-reorder-btn flex h-5 w-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-20"
+                    type="button"
+                    class="flex h-5 w-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-20"
                     :disabled="index === 0"
-                    @click="moveUp(index)"
+                    :aria-label="t('dashboard.settings.moveShelfUp')"
+                    @click="handleShelfMoveUp(index)"
                   >
-                    <ChevronUp :size="13" />
+                    <ChevronUp :size="13" aria-hidden="true" />
                   </button>
-                  <div class="drag-handle cursor-grab text-muted-foreground hover:text-muted-foreground active:cursor-grabbing">
-                    <GripVertical :size="16" />
-                  </div>
                   <button
-                    class="touch-reorder-btn flex h-5 w-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-20"
-                    :disabled="index === draft.length - 1"
-                    @click="moveDown(index)"
+                    type="button"
+                    draggable="true"
+                    data-testid="shelf-drag-handle"
+                    class="flex h-5 w-5 cursor-grab items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                    :aria-label="t('dashboard.settings.dragShelf')"
+                    @dragstart="(event) => handleShelfDragStart(index, event)"
+                    @dragend="onDragEnd"
                   >
-                    <ChevronDown :size="13" />
+                    <GripVertical :size="16" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="flex h-5 w-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-20"
+                    :disabled="index === draft.length - 1"
+                    :aria-label="t('dashboard.settings.moveShelfDown')"
+                    @click="handleShelfMoveDown(index)"
+                  >
+                    <ChevronDown :size="13" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -506,39 +566,51 @@ function handleCancel() {
             <div
               v-for="(widget, index) in widgetDraft"
               :key="widget.id"
-              draggable="true"
+              data-testid="widget-reorder-row"
               class="rounded-lg border border-border bg-card transition-all duration-150"
               :class="{
                 'border-primary/50 bg-primary/5 shadow-sm': widgetDragOverIndex === index && widgetDraggedIndex !== index,
                 'opacity-40': widgetDraggedIndex === index,
               }"
-              @dragstart="onWidgetDragStart(index)"
-              @dragover="onWidgetDragOver($event, index)"
-              @drop="onWidgetDrop(index)"
-              @dragend="onWidgetDragEnd"
+              @dragover="(event) => handleWidgetDragOver(index, event)"
+              @dragenter="(event) => handleWidgetDragEnter(index, event)"
+              @drop="(event) => handleWidgetDrop(index, event)"
             >
               <div class="flex items-center gap-3 px-3 py-2.5">
                 <div class="flex shrink-0 flex-col items-center">
                   <button
-                    class="touch-reorder-btn flex h-5 w-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-20"
+                    type="button"
+                    class="flex h-5 w-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-20"
                     :disabled="index === 0"
-                    @click="widgetMoveUp(index)"
+                    :aria-label="t('dashboard.settings.moveWidgetUp')"
+                    @click="handleWidgetMoveUp(index)"
                   >
-                    <ChevronUp :size="13" />
+                    <ChevronUp :size="13" aria-hidden="true" />
                   </button>
-                  <div class="drag-handle cursor-grab text-muted-foreground hover:text-muted-foreground active:cursor-grabbing">
-                    <GripVertical :size="16" />
-                  </div>
                   <button
-                    class="touch-reorder-btn flex h-5 w-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-20"
-                    :disabled="index === widgetDraft.length - 1"
-                    @click="widgetMoveDown(index)"
+                    type="button"
+                    draggable="true"
+                    data-testid="widget-drag-handle"
+                    class="flex h-5 w-5 cursor-grab items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                    :aria-label="t('dashboard.settings.dragWidget')"
+                    @dragstart="(event) => handleWidgetDragStart(index, event)"
+                    @dragend="onWidgetDragEnd"
                   >
-                    <ChevronDown :size="13" />
+                    <GripVertical :size="16" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="flex h-5 w-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-20"
+                    :disabled="index === widgetDraft.length - 1"
+                    :aria-label="t('dashboard.settings.moveWidgetDown')"
+                    @click="handleWidgetMoveDown(index)"
+                  >
+                    <ChevronDown :size="13" aria-hidden="true" />
                   </button>
                 </div>
 
                 <button
+                  type="button"
                   class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none"
                   :class="widget.enabled ? 'bg-primary' : 'bg-muted'"
                   @click="toggleWidget(widget)"
@@ -582,19 +654,3 @@ function handleCancel() {
     </SheetContent>
   </Sheet>
 </template>
-
-<style scoped>
-/* On pointer-fine devices (mouse), hide the up/down buttons; drag handles suffice */
-@media (pointer: fine) {
-  .touch-reorder-btn {
-    display: none;
-  }
-}
-
-/* On touch/coarse devices, hide the drag handle since HTML5 drag doesn't work on touch */
-@media (pointer: coarse) {
-  .drag-handle {
-    display: none;
-  }
-}
-</style>

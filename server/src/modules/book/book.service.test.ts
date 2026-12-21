@@ -215,6 +215,8 @@ function makeService(
   const libraryService = {
     verifyAccess: vi.fn().mockResolvedValue(undefined),
     verifyAccessLevel: vi.fn().mockResolvedValue(undefined),
+    canAccessPasswordProtectedLibrary: vi.fn().mockResolvedValue(true),
+    assertPasswordUnlocked: vi.fn().mockResolvedValue(undefined),
     findAll: vi.fn().mockResolvedValue([]),
     findAccessibleLibraryIds: vi.fn().mockResolvedValue([]),
     findOne: vi.fn().mockResolvedValue({ readingThreshold: 1, markAsFinishedPercentComplete: 99 }),
@@ -4119,6 +4121,7 @@ describe('BookService', () => {
       } as never);
 
       expect(libraryService.verifyAccess).toHaveBeenCalledWith(expect.objectContaining({ id: 42, isSuperuser: false }), 7);
+      expect(libraryService.assertPasswordUnlocked).toHaveBeenCalledWith(expect.objectContaining({ id: 42 }), 7);
       expect(bookRepo.findCards).toHaveBeenCalledWith({
         where: 'WHERE',
         orderBy: ['ORDER'],
@@ -4130,6 +4133,21 @@ describe('BookService', () => {
       expect(result.page).toBe(1);
       expect(result.size).toBe(5);
       expect(result.items).toHaveLength(1);
+    });
+
+    it('queryForLibrary refuses locked password-protected libraries before listing books', async () => {
+      const { service, libraryService, bookRepo } = makeService();
+      libraryService.assertPasswordUnlocked.mockRejectedValueOnce(new ForbiddenException('Private library is locked'));
+
+      await expect(
+        service.queryForLibrary(makeUser({ id: 3 }), 9, {
+          filter: null,
+          sort: [],
+          pagination: { page: 0, size: 20 },
+        } as never),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(bookRepo.findCards).not.toHaveBeenCalled();
     });
 
     it('queryForLibrary routes to findCardsCollapsed when collapseSeries is true', async () => {
@@ -7462,7 +7480,7 @@ describe('BookService', () => {
       bookRepo.findIdsByWhere.mockResolvedValue([10, 11]);
 
       await expect(service.resolveSelectionToIds({ query: { filter, q: 'dune' } }, user)).resolves.toEqual([10, 11]);
-      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user);
+      expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, true);
       expect(queryBuilder.buildWhere).toHaveBeenCalledWith(filter, {
         accessibleLibraryIds: [5, 9],
         implicitLibraryId: undefined,

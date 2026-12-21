@@ -258,7 +258,7 @@ const displayedError = computed(() => {
 const createHint = computed(() => (requiredSetupValid.value ? t('library.creator.sheet.readyHint') : t('library.creator.sheet.needsHint')))
 
 const sectionProps = computed(() => ({
-  details: { name: form.name, icon: form.icon, coverAspectRatio: form.coverAspectRatio },
+  details: { name: form.name, icon: form.icon, coverAspectRatio: form.coverAspectRatio, passwordProtected: form.passwordProtected },
   folders: {
     folders: form.folders,
     checks: folderChecks.value,
