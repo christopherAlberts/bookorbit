@@ -3,6 +3,7 @@ import { DEFAULT_LOCALE, type Locale } from '@bookorbit/types';
 
 import type {
   CurrentlyReadingWidgetData,
+  DashboardCompletedCountResponse,
   DashboardWidgetBatchResponse,
   DashboardWidgetBatchResult,
   DiversityScoreWidgetData,
@@ -50,6 +51,7 @@ import {
   selectChallenge,
   type ReaderClock,
 } from './dashboard-widget.calculations';
+import { DashboardService } from './dashboard.service';
 import { DashboardWidgetRepository } from './dashboard-widget.repository';
 import { withoutHiddenLibraries } from '../../common/library-visibility/library-visibility';
 import { dashboardLibraryScopeCacheKey, resolveDashboardLibraryIds } from './dashboard-library-scope';
@@ -80,6 +82,7 @@ export class DashboardWidgetService implements OnModuleInit, OnModuleDestroy {
     private readonly libraryService: LibraryService,
     private readonly readingAttemptEvents: ReadingAttemptEventsService,
     private readonly coverStore: BookCoverStore,
+    private readonly dashboardService: DashboardService,
   ) {}
 
   private readonly onReadingAttemptChanged = ({ userId }: ReadingAttemptChangedPayload): void => {
@@ -449,6 +452,10 @@ export class DashboardWidgetService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  getCompletedCount(user: RequestUser): Promise<DashboardCompletedCountResponse> {
+    return this.dashboardService.getCompletedCount(user);
+  }
+
   private readonly widgetLoaders: Record<WidgetType, (user: RequestUser, locale: Locale) => Promise<DashboardWidgetBatchResult['data']>> = {
     'reading-goal': (user) => this.getReadingGoal(user),
     'currently-reading': (user) => this.getCurrentlyReading(user),
@@ -462,6 +469,7 @@ export class DashboardWidgetService implements OnModuleInit, OnModuleDestroy {
     'long-wait': (user) => this.getLongWait(user),
     'diversity-score': (user) => this.getDiversityScore(user),
     'reading-rhythm': (user) => this.getReadingRhythm(user),
+    completed: (user) => this.getCompletedCount(user),
   };
 
   /**

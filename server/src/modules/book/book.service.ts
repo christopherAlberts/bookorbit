@@ -1263,6 +1263,7 @@ export class BookService {
   async queryForLibrary(user: RequestUser, libraryId: number, query: BookQuery): Promise<BooksPage> {
     this.assertPaginationWindow(query.pagination.page, query.pagination.size);
     await this.libraryService.verifyAccess(user, libraryId);
+    await this.libraryService.assertPasswordUnlocked(user, libraryId);
     const timeZone = this.resolveUserTimeZone(user);
     const where = this.queryBuilder.buildWhere(query.filter, {
       accessibleLibraryIds: [libraryId],
@@ -1278,6 +1279,7 @@ export class BookService {
   /** Browse-header counts from the listing's own where clause; sort, paging and collapse are ignored. */
   async facetsForLibrary(user: RequestUser, libraryId: number, query: BookQuery): Promise<LibraryBookFacets> {
     await this.libraryService.verifyAccess(user, libraryId);
+    await this.libraryService.assertPasswordUnlocked(user, libraryId);
     const start = Date.now();
     const scope = {
       accessibleLibraryIds: [libraryId],
@@ -1522,6 +1524,7 @@ export class BookService {
 
   async queryJumpBucketsForLibrary(user: RequestUser, libraryId: number, query: JumpBucketsQuery): Promise<JumpBucketsResponse> {
     await this.libraryService.verifyAccess(user, libraryId);
+    await this.libraryService.assertPasswordUnlocked(user, libraryId);
     const timeZone = this.resolveUserTimeZone(user);
     const where = this.queryBuilder.buildWhere(query.filter, {
       accessibleLibraryIds: [libraryId],

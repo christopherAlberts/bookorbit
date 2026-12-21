@@ -68,6 +68,7 @@ describe('LibraryService', () => {
     grantAccess: vi.fn(),
     updateAccess: vi.fn(),
     revokeAccess: vi.fn(),
+    isPasswordProtected: vi.fn(),
   };
 
   const config = { get: vi.fn().mockReturnValue('/books') };
@@ -168,6 +169,17 @@ describe('LibraryService', () => {
     await expect(
       service.findAccessibleLibraryIds({ id: 42, isSuperuser: false, contentFilters: EMPTY_CONTENT_FILTER_RULES } as any),
     ).resolves.toEqual([3, 4]);
+  });
+
+  it('assertPasswordUnlocked allows open libraries and refuses locked private ones', async () => {
+    libraryRepo.isPasswordProtected.mockResolvedValueOnce(false);
+    await expect(service.assertPasswordUnlocked({ id: 1, isSuperuser: false } as any, 7)).resolves.toBeUndefined();
+
+    libraryRepo.isPasswordProtected.mockResolvedValueOnce(true);
+    await expect(service.assertPasswordUnlocked({ id: 1, isSuperuser: false, privateLibrariesUnlocked: true } as any, 7)).resolves.toBeUndefined();
+
+    libraryRepo.isPasswordProtected.mockResolvedValueOnce(true);
+    await expect(service.assertPasswordUnlocked({ id: 1, isSuperuser: false } as any, 7)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('findEditableLibraryIds reads all IDs for superusers and editor-or-owner IDs for normal users', async () => {

@@ -3,7 +3,15 @@ import { isDeepStrictEqual } from 'node:util';
 import { RegexMetadataService } from '../metadata/regex/regex-metadata.service';
 import { RegexMetadataPreviewDto, RegexMetadataValidationDto } from './dto/regex-metadata.dto';
 import { ReadingAttemptEventsService } from '../user-book-status/reading-attempt-events.service';
-import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { readdir, rm, stat } from 'fs/promises';
 import { join } from 'path';
@@ -96,6 +104,13 @@ export class LibraryService {
     const isProtected = await this.isLibraryPasswordProtected(libraryId);
     if (!isProtected) return true;
     return user.privateLibrariesUnlocked === true;
+  }
+
+  /** Blocks book listings and related reads while a password-protected library is locked. */
+  async assertPasswordUnlocked(user: LibraryScopeSubject, libraryId: number): Promise<void> {
+    if (!(await this.canAccessPasswordProtectedLibrary(user, libraryId))) {
+      throw new ForbiddenException('Private library is locked');
+    }
   }
 
   async findAll(user: RequestUser) {

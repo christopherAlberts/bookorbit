@@ -67,10 +67,14 @@ const controlClass = computed(() => [
   'size-(--dock-control) border border-(--shell-accent-line) text-foreground transition-colors duration-150 hover:bg-(--shell-accent-wash)',
   iconRadiusClass.value,
 ])
-/** The full set of controls needs 13.25rem, and the sidebar can be dragged narrower than that, so the dock tightens its buttons instead of spilling out. */
+/**
+ * Avatar + up to six icon controls (notifications, help, unlock, appearance, language, settings)
+ * must fit the sidebar's content width. Default to compact tiles; tighten further when the
+ * container is narrower than a full six-button row so Settings never clips past the edge.
+ */
 const rowClass = computed(() => [
-  'flex items-center gap-(--dock-gap) [--dock-control:2rem] [--dock-gap:0.25rem] group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1.5',
-  !props.isRail && '@max-[13.25rem]:[--dock-control:1.75rem] @max-[13.25rem]:[--dock-gap:0.125rem]',
+  'flex min-w-0 items-center gap-(--dock-gap) [--dock-control:1.75rem] [--dock-gap:0.125rem] group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1.5',
+  !props.isRail && '@max-[13.5rem]:[--dock-control:1.5rem] @max-[13.5rem]:[--dock-gap:0.0625rem]',
 ])
 const avatarClass = computed(() => [
   'flex size-(--dock-control) shrink-0 items-center justify-center overflow-hidden border border-(--shell-accent-line) bg-(--shell-accent-tint) transition-colors duration-150 hover:bg-(--shell-accent-wash) focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -156,7 +160,7 @@ function handleLogout() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <div class="ms-auto flex items-center gap-(--dock-gap) group-data-[collapsible=icon]:contents">
+      <div class="ms-auto flex min-w-0 items-center gap-(--dock-gap) group-data-[collapsible=icon]:contents">
         <NotificationSheet v-if="canAccessNotifications" :icon-radius-class="iconRadiusClass" />
 
         <Tooltip>

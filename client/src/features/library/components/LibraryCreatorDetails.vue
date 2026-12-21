@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Library as LibraryIcon } from '@lucide/vue'
+import { Check, Library as LibraryIcon, Lock } from '@lucide/vue'
 import type { CoverAspectRatio } from '@bookorbit/types'
 import AppIcon from '@/components/AppIcon.vue'
 import IconPicker from '@/components/IconPicker.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import LibraryCreatorCard from './LibraryCreatorCard.vue'
 
 const { t } = useI18n()
@@ -41,12 +42,14 @@ const props = defineProps<{
   name: string
   icon: string | null
   coverAspectRatio: CoverAspectRatio
+  passwordProtected?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:name': [value: string]
   'update:icon': [value: string | null]
   'update:coverAspectRatio': [value: CoverAspectRatio]
+  'update:passwordProtected': [value: boolean]
   'update:pickerOpen': [value: boolean]
 }>()
 
@@ -89,6 +92,10 @@ function handlePickerOpen(open: boolean) {
 
 function updateCoverAspectRatio(event: Event) {
   emit('update:coverAspectRatio', (event.target as HTMLInputElement).value as CoverAspectRatio)
+}
+
+function handlePasswordProtectedUpdate(value: boolean) {
+  emit('update:passwordProtected', value)
 }
 </script>
 
@@ -195,6 +202,24 @@ function updateCoverAspectRatio(event: Event) {
         </div>
         <p id="cover-style-description" class="mt-2.5 text-xs text-muted-foreground">{{ t('library.creator.details.gridShape.hint') }}</p>
       </fieldset>
+    </LibraryCreatorCard>
+
+    <LibraryCreatorCard :label="t('library.creator.access.passwordProtection.title')">
+      <div class="flex items-center justify-between gap-4 px-4 py-4">
+        <div class="flex min-w-0 max-w-2xl items-start gap-2.5">
+          <Lock :size="16" class="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div class="min-w-0">
+            <p class="text-sm font-medium text-foreground">{{ t('library.creator.access.passwordProtection.label') }}</p>
+            <p class="mt-0.5 text-xs text-muted-foreground">{{ t('library.creator.access.passwordProtection.hint') }}</p>
+          </div>
+        </div>
+        <ToggleSwitch
+          :model-value="props.passwordProtected ?? false"
+          :aria-label="t('library.creator.access.passwordProtection.label')"
+          class="shrink-0"
+          @update:model-value="handlePasswordProtectedUpdate"
+        />
+      </div>
     </LibraryCreatorCard>
   </div>
 </template>

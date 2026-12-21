@@ -54,13 +54,27 @@ describe('useDashboardWidgets', () => {
 
       expect(widgets.value).toHaveLength(WIDGET_TYPES.length)
       expect(widgets.value[0]!.type).toBe('reading-streak')
-      expect(widgets.value[1]!.type).toBe('currently-reading')
-      expect(widgets.value[2]!.type).toBe('reading-goal')
-      expect(widgets.value[3]!.type).toBe('reading-dna')
-      expect(widgets.value[11]!.type).toBe('long-wait')
-      expect(widgets.value[9]!.enabled).toBe(false)
-      expect(widgets.value[10]!.enabled).toBe(false)
-      expect(widgets.value[11]!.enabled).toBe(false)
+      expect(widgets.value[1]!.type).toBe('completed')
+      expect(widgets.value[1]!.enabled).toBe(true)
+      expect(widgets.value[2]!.type).toBe('currently-reading')
+      expect(widgets.value[3]!.type).toBe('reading-goal')
+      expect(widgets.value[4]!.type).toBe('reading-dna')
+      expect(widgets.value.find((widget) => widget.type === 'long-wait')?.enabled).toBe(false)
+      expect(widgets.value.find((widget) => widget.type === 'library-overview')?.enabled).toBe(false)
+      expect(widgets.value.find((widget) => widget.type === 'year-projection')?.enabled).toBe(false)
+    })
+
+    it('appends the Completed widget enabled for existing saved layouts that predate it', () => {
+      const widgets: WidgetConfig[] = [
+        { id: '1', type: 'reading-streak', enabled: true, order: 1 },
+        { id: '2', type: 'currently-reading', enabled: true, order: 2 },
+      ]
+      setupAuth({ dashboardConfig: { widgets } })
+      const { widgets: result } = useDashboardWidgets()
+
+      const completed = result.value.find((widget) => widget.type === 'completed')
+      expect(completed).toEqual(expect.objectContaining({ type: 'completed', enabled: true }))
+      expect(result.value.slice(0, 2).map((widget) => widget.type)).toEqual(['reading-streak', 'currently-reading'])
     })
 
     it('returns user-saved widgets first, then appends any missing types', () => {

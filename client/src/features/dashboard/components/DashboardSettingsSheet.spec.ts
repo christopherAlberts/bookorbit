@@ -426,6 +426,7 @@ describe('DashboardSettingsSheet', () => {
       en.dashboard.settings.widgetNames.libraryOverview,
       en.dashboard.settings.widgetNames.yearProjection,
       en.dashboard.settings.widgetNames.longWait,
+      en.dashboard.settings.widgetNames.completed,
     ])
   })
 
@@ -451,6 +452,7 @@ describe('DashboardSettingsSheet', () => {
       PT_WIDGET_NAMES.libraryOverview,
       PT_WIDGET_NAMES.yearProjection,
       PT_WIDGET_NAMES.longWait,
+      PT_WIDGET_NAMES.completed,
     ])
 
     // Only meaningful for names Portuguese actually translates. A name that falls
@@ -461,5 +463,121 @@ describe('DashboardSettingsSheet', () => {
       .map((key) => en.dashboard.settings.widgetNames[key])
 
     expect(labels.filter((label) => englishNamesPortugueseReplaces.includes(label))).toEqual([])
+  })
+
+  it('reorders shelves with the move buttons and persists the new order on save', async () => {
+    const wrapper = await openSheet()
+    await openShelvesTab(wrapper)
+
+    const firstBefore = wrapper.findAll('[data-testid="shelf-reorder-row"]')[0]
+    const firstType = firstBefore?.find('select').element.value
+    await firstBefore?.find(`[aria-label="${en.dashboard.settings.moveShelfDown}"]`).trigger('click')
+    await nextTick()
+
+    const rows = wrapper.findAll('[data-testid="shelf-reorder-row"]')
+    expect(rows[1]?.find('select').element.value).toBe(firstType)
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === en.common.save)
+      ?.trigger('click')
+    await flushPromises()
+
+    const saved = JSON.parse(localStorage.getItem('bookorbit:dashboard:config') ?? '{}') as {
+      scrollers?: { type: string }[]
+    }
+    expect(saved.scrollers?.[1]?.type).toBe(firstType)
+  })
+
+  it('reorders shelves by dragging the handle onto another row', async () => {
+    const wrapper = await openSheet()
+    await openShelvesTab(wrapper)
+
+    const rows = wrapper.findAll('[data-testid="shelf-reorder-row"]')
+    const firstType = rows[0]?.find('select').element.value
+    const dataTransfer = {
+      effectAllowed: 'none',
+      dropEffect: 'none',
+      setData: vi.fn<(format: string, data: string) => void>(),
+      getData: vi.fn<(format: string) => string>(),
+    }
+
+    await rows[0]?.find('[data-testid="shelf-drag-handle"]').trigger('dragstart', { dataTransfer })
+    await rows[2]?.trigger('dragover', { dataTransfer, preventDefault: vi.fn<() => void>() })
+    await rows[2]?.trigger('drop', { dataTransfer, preventDefault: vi.fn<() => void>() })
+    await nextTick()
+
+    expect(wrapper.findAll('[data-testid="shelf-reorder-row"]')[2]?.find('select').element.value).toBe(firstType)
+    expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', '0')
+  })
+
+  it('reorders widgets with the move buttons and saves the new order', async () => {
+    widgetsRef.value = [
+      { id: '1', type: 'reading-streak', enabled: true, order: 1 },
+      { id: '2', type: 'completed', enabled: true, order: 2 },
+      { id: '3', type: 'reading-goal', enabled: true, order: 3 },
+    ]
+    const wrapper = await openSheet()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === en.dashboard.settings.tabs.widgets)
+      ?.trigger('click')
+
+    expect(widgetRowLabels(wrapper).slice(0, 3)).toEqual([
+      en.dashboard.settings.widgetNames.readingStreak,
+      en.dashboard.settings.widgetNames.completed,
+      en.dashboard.settings.widgetNames.readingGoal,
+    ])
+
+    const firstRow = wrapper.findAll('[data-testid="widget-reorder-row"]')[0]
+    await firstRow?.find(`[aria-label="${en.dashboard.settings.moveWidgetDown}"]`).trigger('click')
+    await nextTick()
+
+    expect(widgetRowLabels(wrapper).slice(0, 3)).toEqual([
+      en.dashboard.settings.widgetNames.completed,
+      en.dashboard.settings.widgetNames.readingStreak,
+      en.dashboard.settings.widgetNames.readingGoal,
+    ])
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === en.common.save)
+      ?.trigger('click')
+    await flushPromises()
+
+    expect(saveWidgetsMock).toHaveBeenCalled()
+    const saved = saveWidgetsMock.mock.calls[0]?.[0] ?? []
+    expect(saved.slice(0, 3).map((widget) => widget.type)).toEqual(['completed', 'reading-streak', 'reading-goal'])
+  })
+
+  it('reorders widgets by dragging the handle onto another row', async () => {
+    widgetsRef.value = [
+      { id: '1', type: 'reading-streak', enabled: true, order: 1 },
+      { id: '2', type: 'completed', enabled: true, order: 2 },
+      { id: '3', type: 'reading-goal', enabled: true, order: 3 },
+    ]
+    const wrapper = await openSheet()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === en.dashboard.settings.tabs.widgets)
+      ?.trigger('click')
+
+    const rows = wrapper.findAll('[data-testid="widget-reorder-row"]')
+    const dataTransfer = {
+      effectAllowed: 'none',
+      dropEffect: 'none',
+      setData: vi.fn<(format: string, data: string) => void>(),
+      getData: vi.fn<(format: string) => string>(),
+    }
+
+    await rows[0]?.find('[data-testid="widget-drag-handle"]').trigger('dragstart', { dataTransfer })
+    await rows[2]?.trigger('drop', { dataTransfer, preventDefault: vi.fn<() => void>() })
+    await nextTick()
+
+    expect(widgetRowLabels(wrapper).slice(0, 3)).toEqual([
+      en.dashboard.settings.widgetNames.completed,
+      en.dashboard.settings.widgetNames.readingGoal,
+      en.dashboard.settings.widgetNames.readingStreak,
+    ])
   })
 })

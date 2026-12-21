@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import type { GroupRule, LibraryBookFacets } from '@bookorbit/types'
 import { api } from '@/lib/api'
 
@@ -9,7 +9,12 @@ const DEBOUNCE_MS = 150
  * The last counts stay on screen while a new filter is being counted, so typing or picking a
  * chip never flashes the bar empty; a request superseded by a newer one is aborted.
  */
-export function useLibraryFacets(libraryId: Ref<number | null>, filter: Ref<GroupRule | undefined>, q: Ref<string>) {
+export function useLibraryFacets(
+  libraryId: Ref<number | null>,
+  filter: Ref<GroupRule | undefined>,
+  q: Ref<string>,
+  enabled: Ref<boolean> = computed(() => true),
+) {
   const facets = shallowRef<LibraryBookFacets | null>(null)
   const loading = ref(false)
   let controller: AbortController | null = null
@@ -19,8 +24,9 @@ export function useLibraryFacets(libraryId: Ref<number | null>, filter: Ref<Grou
   async function load() {
     const id = libraryId.value
     controller?.abort()
-    if (id === null) {
+    if (id === null || !enabled.value) {
       facets.value = null
+      facetsLibraryId = null
       return
     }
     const request = new AbortController()
@@ -58,8 +64,8 @@ export function useLibraryFacets(libraryId: Ref<number | null>, filter: Ref<Grou
   }
 
   watch(
-    libraryId,
-    (id) => {
+    [libraryId, enabled],
+    ([id]) => {
       if (id !== facetsLibraryId) facets.value = null
       void load()
     },
