@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Headphones, Pause, Play, X } from '@lucide/vue'
+import { Headphones, Pause, Play, SkipBack, SkipForward, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import CoverFill from '@/features/book/components/CoverFill.vue'
@@ -17,11 +17,16 @@ const {
   error,
   bookId,
   fileId,
+  fileFormat,
   title,
   coverSrc,
   currentChapterTitle,
   absolutePositionSeconds,
+  skipBackSeconds,
+  skipForwardSeconds,
   togglePlay,
+  skipBack,
+  skipForward,
   dismiss,
 } = useAudiobookPlayer()
 const { isReaderFooterVisible } = useTtsMiniPlayerUi()
@@ -45,6 +50,11 @@ const metaLine = computed(() => {
   return time
 })
 
+const skipBackLabel = computed(() => t('reader.audiobook.skipBack'))
+const skipForwardLabel = computed(() => t('reader.audiobook.skipForward'))
+const skipBackTitle = computed(() => `${skipBackSeconds.value}s`)
+const skipForwardTitle = computed(() => `${skipForwardSeconds.value}s`)
+
 function formatTime(seconds: number): string {
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
@@ -55,7 +65,25 @@ function formatTime(seconds: number): string {
 
 function openFullPlayer() {
   if (bookId.value == null || fileId.value == null) return
-  void router.push({ name: 'reader', params: { bookId: String(bookId.value), fileId: String(fileId.value) } })
+  // ReaderView routes specialized readers via ?format=; without it the epub reader mounts and errors.
+  const format = fileFormat.value || 'm4b'
+  void router.push({
+    name: 'reader',
+    params: { bookId: String(bookId.value), fileId: String(fileId.value) },
+    query: { format },
+  })
+}
+
+function handleTogglePlay() {
+  togglePlay()
+}
+
+function handleSkipBack() {
+  skipBack()
+}
+
+function handleSkipForward() {
+  skipForward()
 }
 
 function handleDismiss() {
@@ -138,7 +166,7 @@ onUnmounted(() => {
       :class="containerPositionClass"
     >
       <div class="bg-card border border-border rounded-xl shadow-2xl overflow-hidden">
-        <div class="flex items-center gap-2 px-3 py-2.5">
+        <div class="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2.5">
           <button
             type="button"
             class="flex-shrink-0 w-8 h-10 rounded-xs bg-muted overflow-hidden flex items-center justify-center"
@@ -154,23 +182,43 @@ onUnmounted(() => {
             <div class="text-xs text-muted-foreground truncate tabular-nums">{{ metaLine }}</div>
           </button>
 
-          <button
-            type="button"
-            class="p-2 rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
-            :aria-label="isPlaying ? t('reader.audiobook.pause') : t('reader.audiobook.play')"
-            @click="togglePlay"
-          >
-            <Pause v-if="isPlaying" class="w-4 h-4" />
-            <Play v-else class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            class="p-1.5 rounded-md hover:bg-accent text-muted-foreground"
-            :aria-label="t('reader.audiobook.dismissPlayer')"
-            @click="handleDismiss"
-          >
-            <X class="w-4 h-4" />
-          </button>
+          <div class="flex items-center gap-0.5 sm:gap-1 flex-shrink-0">
+            <button
+              type="button"
+              class="p-1.5 rounded-md hover:bg-accent text-muted-foreground"
+              :aria-label="skipBackLabel"
+              :title="skipBackTitle"
+              @click.stop="handleSkipBack"
+            >
+              <SkipBack class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="p-2 rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
+              :aria-label="isPlaying ? t('reader.audiobook.pause') : t('reader.audiobook.play')"
+              @click.stop="handleTogglePlay"
+            >
+              <Pause v-if="isPlaying" class="w-4 h-4" />
+              <Play v-else class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="p-1.5 rounded-md hover:bg-accent text-muted-foreground"
+              :aria-label="skipForwardLabel"
+              :title="skipForwardTitle"
+              @click.stop="handleSkipForward"
+            >
+              <SkipForward class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="p-1.5 rounded-md hover:bg-accent text-muted-foreground"
+              :aria-label="t('reader.audiobook.dismissPlayer')"
+              @click.stop="handleDismiss"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

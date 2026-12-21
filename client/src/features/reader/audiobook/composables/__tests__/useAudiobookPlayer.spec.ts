@@ -82,6 +82,7 @@ const mocks = vi.hoisted(() => {
   return {
     howls,
     MockHowl,
+    libraries: null as unknown as import('vue').Ref<Array<{ id: number; name: string; passwordProtected: boolean }>>,
     api: vi.fn<(input: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>>(),
     requestAudioFocus: vi.fn<(owner: string) => void>(),
     registerAudioFocusOwner: vi.fn<(owner: string, pause: () => void) => void>(),
@@ -102,9 +103,13 @@ vi.mock('@/features/book/composables/useCoverVersions', () => ({
 vi.mock('@/features/book/lib/cover-fill-artwork', () => ({
   createCoverFillArtworkUrl: mocks.createCoverFillArtworkUrl,
 }))
-vi.mock('@/features/library/composables/useLibraries', () => ({
-  useLibraries: () => ({ libraries: ref([{ id: 1, name: 'Lib', passwordProtected: true }]) }),
-}))
+vi.mock('@/features/library/composables/useLibraries', async () => {
+  const { ref } = await import('vue')
+  mocks.libraries = ref([{ id: 1, name: 'Lib', passwordProtected: true }])
+  return {
+    useLibraries: () => ({ libraries: mocks.libraries }),
+  }
+})
 vi.mock('../useAudioSettings', () => ({
   useAudioSettings: () => ({
     playbackSpeed: ref(1),
@@ -149,6 +154,28 @@ import { useAudiobookPlayer } from '../useAudiobookPlayer'
 
 const BOOK_ID = 42
 const FILE_ID = 99
+
+const mediaSessionHandlers = new Map<string, (() => void) | null>()
+const setActionHandler = vi.fn<(action: string, handler: (() => void) | null) => void>((action, handler) => {
+  mediaSessionHandlers.set(action, handler)
+})
+
+function installMediaSessionMock() {
+  mediaSessionHandlers.clear()
+  setActionHandler.mockClear()
+  class FakeMediaMetadata {
+    constructor(public readonly data: unknown) {}
+  }
+  vi.stubGlobal('MediaMetadata', FakeMediaMetadata)
+  Object.defineProperty(navigator, 'mediaSession', {
+    configurable: true,
+    value: {
+      setActionHandler,
+      playbackState: 'none',
+      metadata: null as FakeMediaMetadata | null,
+    },
+  })
+}
 
 function bookDetail(): BookDetail {
   return {
@@ -243,6 +270,8 @@ describe('useAudiobookPlayer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.howls.length = 0
+    mocks.libraries.value = [{ id: 1, name: 'Lib', passwordProtected: true }]
+    installMediaSessionMock()
     useAudiobookPlayer().stop()
     stubApis()
   })
@@ -268,6 +297,113 @@ describe('useAudiobookPlayer', () => {
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     expect(mocks.howls).toHaveLength(howlCountAfterPlay)
     expect(player.isPlaying.value).toBe(true)
+    expect(player.fileFormat.value).toBe('m4b')
+  })
+
+  it('stores the audio file format for mini-player navigation back to the reader', async () => {
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    expect(player.fileFormat.value).toBe('m4b')
+  })
+
+  it('binds lock-screen prev/next track actions to second-based skip, not track changes', async () => {
+    const audioFileIdB = 100
+    const multi = bookDetail()
+    multi.files = [
+      ...multi.files,
+      {
+        id: audioFileIdB,
+        role: 'content',
+        format: 'm4b',
+        filename: 'orbit-2.m4b',
+        sizeBytes: 100,
+        absolutePath: '/books/Orbit/orbit-2.m4b',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: 600,
+      },
+    ]
+    const man = manifest()
+    man.assets = [
+      { assetId: 'a1', fileId: FILE_ID, sequence: 0, format: 'm4b', durationMs: 600_000, sizeBytes: 100, etag: 'e1' },
+      { assetId: 'a2', fileId: audioFileIdB, sequence: 1, format: 'm4b', durationMs: 600_000, sizeBytes: 100, etag: 'e2' },
+    ]
+    man.totalDurationMs = 1_200_000
+    stubApis(multi, man)
+
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    mocks.howls[0]!.emitLoad()
+    setActionHandler.mockClear()
+    mediaSessionHandlers.clear()
+
+    // Re-attach registers media session handlers without restarting audio.
+    player.attachFullPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    player.seekToAbsoluteSeconds(120)
+    expect(player.currentFileIndex.value).toBe(0)
+    expect(player.absolutePositionSeconds.value).toBe(120)
+
+    expect(setActionHandler).toHaveBeenCalledWith('previoustrack', expect.any(Function))
+    expect(setActionHandler).toHaveBeenCalledWith('nexttrack', expect.any(Function))
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function))
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function))
+
+    const previousTrack = mediaSessionHandlers.get('previoustrack')
+    const nextTrackHandler = mediaSessionHandlers.get('nexttrack')
+    const seekBackward = mediaSessionHandlers.get('seekbackward')
+    const seekForward = mediaSessionHandlers.get('seekforward')
+    expect(previousTrack).toBe(seekBackward)
+    expect(nextTrackHandler).toBe(seekForward)
+
+    previousTrack?.()
+    expect(player.currentFileIndex.value).toBe(0)
+    expect(player.absolutePositionSeconds.value).toBe(105)
+
+    nextTrackHandler?.()
+    expect(player.currentFileIndex.value).toBe(0)
+    expect(player.absolutePositionSeconds.value).toBe(135)
+  })
+
+  it('keeps the audio format when the book also has an EPUB (paired ebook+audiobook)', async () => {
+    const audioFileId = 71
+    const paired = bookDetail()
+    paired.files = [
+      {
+        id: 10,
+        role: 'primary',
+        format: 'epub',
+        filename: 'orbit.epub',
+        sizeBytes: 200,
+        absolutePath: '/books/Orbit/orbit.epub',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: null,
+      },
+      {
+        id: audioFileId,
+        role: 'content',
+        format: 'm4b',
+        filename: 'orbit.m4b',
+        sizeBytes: 100,
+        absolutePath: '/books/Orbit/orbit.m4b',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: 600,
+      },
+    ]
+    const man = manifest()
+    man.assets[0]!.fileId = audioFileId
+    stubApis(paired, man)
+
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: audioFileId })
+    await flushPromises()
+
+    // Must resolve the audiobook file's format, not the primary EPUB, or mini-player
+    // navigate-back mounts the EPUB reader ("Failed to open EPUB").
+    expect(player.fileId.value).toBe(audioFileId)
+    expect(player.fileFormat.value).toBe('m4b')
+    expect(player.fileFormat.value).not.toBe('epub')
   })
 
   it('switches books by destroying the previous queue before loading the next', async () => {
@@ -309,6 +445,24 @@ describe('useAudiobookPlayer', () => {
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
     expect(player.isActive.value).toBe(true)
+
+    player.stopIfPrivateLibraryLocked()
+    expect(player.isActive.value).toBe(false)
+  })
+
+  it('re-resolves password protection after libraries load for a book opened early', async () => {
+    mocks.libraries.value = []
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    expect(player.isActive.value).toBe(true)
+
+    // Libraries were empty at open time, so lock should not stop yet.
+    player.stopIfPrivateLibraryLocked()
+    expect(player.isActive.value).toBe(true)
+
+    mocks.libraries.value = [{ id: 1, name: 'Lib', passwordProtected: true }]
+    await flushPromises()
 
     player.stopIfPrivateLibraryLocked()
     expect(player.isActive.value).toBe(false)
