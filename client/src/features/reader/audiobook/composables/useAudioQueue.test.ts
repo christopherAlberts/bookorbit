@@ -37,6 +37,9 @@ const mocks = vi.hoisted(() => {
     emitError() {
       ;(this.options.onloaderror as (id: number, code: number) => void)(1, 4)
     }
+    emitPlayError(message = 'Playback failed') {
+      ;(this.options.onplayerror as (id: number, err: unknown) => void)(1, message)
+    }
     play() {
       this.plays++
       ;(this.options.onplay as () => void)()
@@ -75,10 +78,19 @@ const mocks = vi.hoisted(() => {
 vi.mock('@/lib/api', () => ({ refreshAccessToken: mocks.refresh }))
 vi.mock('howler', () => ({ Howl: mocks.MockHowl }))
 
-import { useAudioQueue } from './useAudioQueue'
+import { howlerFormat, useAudioQueue } from './useAudioQueue'
 
 const file = { assetId: 'aud_example', format: 'mp3', durationMs: 600_000 }
 const contentUrl = '/api/v1/audiobooks/7/assets/aud_example/content'
+
+describe('howlerFormat', () => {
+  it('maps m4b to mp4 so Chrome canPlayType accepts the stream', () => {
+    expect(howlerFormat('m4b')).toBe('mp4')
+    expect(howlerFormat('M4B')).toBe('mp4')
+    expect(howlerFormat('m4a')).toBe('m4a')
+    expect(howlerFormat('mp3')).toBe('mp3')
+  })
+})
 
 function deferred() {
   let resolve!: (value: string) => void
@@ -248,5 +260,44 @@ describe('useAudioQueue media error recovery', () => {
 
     howl.position = 0
     expect(queue.position()).toBe(200)
+  })
+
+  it('passes Chrome-safe Howler options for m4b assets', () => {
+    const m4b = { assetId: 'aud_m4b', format: 'm4b', durationMs: 600_000 }
+    const queue = useAudioQueue(7, [m4b], vi.fn())
+    queue.goToAsset(m4b.assetId, 0)
+
+    expect(mocks.howls[0]!.options).toMatchObject({
+      format: ['mp4'],
+      html5: true,
+      preload: 'metadata',
+    })
+  })
+
+  it('plays after load when play is requested while the Howl is still loading', () => {
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 0)
+    const howl = mocks.howls[0]!
+    howl.stateValue = 'loading'
+
+    queue.play()
+    expect(howl.plays).toBe(0)
+
+    howl.emitLoad()
+    expect(howl.plays).toBe(1)
+    expect(queue.isPlaying.value).toBe(true)
+  })
+
+  it('surfaces play errors instead of silently staying in a playing UI state', () => {
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 0)
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    queue.play()
+    expect(queue.isPlaying.value).toBe(true)
+
+    howl.emitPlayError('NotAllowedError')
+    expect(queue.isPlaying.value).toBe(false)
+    expect(queue.loadError.value).toBe('NotAllowedError')
   })
 })

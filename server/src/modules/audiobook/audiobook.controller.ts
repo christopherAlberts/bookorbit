@@ -23,6 +23,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ResolvesMergedBook } from '../../common/decorators/resolves-merged-book.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import { contentDispositionHeader } from '../../common/utils/content-disposition.utils';
+import { fileValidators, planFileResponse } from '../../common/utils/file-range.utils';
 import { AudiobookService } from './audiobook.service';
 import { CreateAudiobookBookmarkDto } from './dto/create-audiobook-bookmark.dto';
 import { PutAudiobookPlaybackStateDto } from './dto/put-audiobook-playback-state.dto';
@@ -55,33 +56,39 @@ export class AudiobookController {
     @CurrentUser() user: RequestUser,
     @Headers('range') rangeHeader: string | undefined,
     @Res() reply: FastifyReply,
+    @Headers('if-range') ifRange?: string,
+    @Headers('if-none-match') ifNoneMatch?: string,
   ) {
     const asset = await this.service.getAsset(bookId, assetId, user);
-    const size = asset.sizeBytes;
     const mimeType = AUDIO_MIME_TYPES[asset.format.toLowerCase()] ?? 'application/octet-stream';
+    const validators = fileValidators({ id: asset.id, size: asset.sizeBytes, mtimeMs: asset.mtimeMs });
+
     reply.header('Accept-Ranges', 'bytes');
+    reply.header('ETag', validators.etag);
+    reply.header('Last-Modified', validators.lastModified);
+    reply.header('Cache-Control', 'private, no-cache');
     reply.header('Content-Disposition', contentDispositionHeader('inline', basename(asset.absolutePath), 'audiobook'));
     reply.type(mimeType);
 
-    if (rangeHeader) {
-      const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
-      if (match) {
-        const start = Number.parseInt(match[1]!, 10);
-        const end = match[2] ? Number.parseInt(match[2], 10) : size - 1;
-        if (start >= size || end < start || end >= size) {
-          reply.status(416).header('Content-Range', `bytes */${size}`).send();
-          return;
-        }
-        reply.status(206);
-        reply.header('Content-Range', `bytes ${start}-${end}/${size}`);
-        reply.header('Content-Length', end - start + 1);
-        reply.send(createReadStream(asset.absolutePath, { start, end }));
+    const plan = planFileResponse(asset.sizeBytes, validators, { range: rangeHeader, ifRange, ifNoneMatch });
+    switch (plan.kind) {
+      case 'not-modified':
+        reply.status(304).send();
         return;
-      }
+      case 'unsatisfiable':
+        reply.status(416).header('Content-Range', `bytes */${asset.sizeBytes}`).send();
+        return;
+      case 'partial':
+        reply.status(206);
+        reply.header('Content-Range', `bytes ${plan.start}-${plan.end}/${asset.sizeBytes}`);
+        reply.header('Content-Length', plan.end - plan.start + 1);
+        reply.send(createReadStream(asset.absolutePath, { start: plan.start, end: plan.end }));
+        return;
+      case 'full':
+        reply.header('Content-Length', asset.sizeBytes);
+        reply.send(createReadStream(asset.absolutePath));
+        return;
     }
-
-    reply.header('Content-Length', size);
-    reply.send(createReadStream(asset.absolutePath));
   }
 
   @ResolvesMergedBook({ params: ['bookId'] })
