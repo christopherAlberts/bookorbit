@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, type WatchStopHandle } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -27,19 +27,12 @@ import {
   VolumeX,
   X,
 } from '@lucide/vue'
-import type { AudiobookManifest, AudiobookManifestAsset, AudiobookManifestChapter, BookDetail } from '@bookorbit/types'
-import { api } from '@/lib/api'
+import type { AudiobookManifestChapter } from '@bookorbit/types'
 import CoverFill from '@/features/book/components/CoverFill.vue'
 import BookCoverPlaceholder from '@/features/book/components/BookCoverPlaceholder.vue'
-import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 import { bookCoverPalette } from '@/features/book/lib/book-cover'
-import { createCoverFillArtworkUrl } from '@/features/book/lib/cover-fill-artwork'
-import { useAudioProgress } from './composables/useAudioProgress'
-import { useAudioQueue } from './composables/useAudioQueue'
-import { useAudioSettings } from './composables/useAudioSettings'
 import { useAudioBookmarks, type AudioBookmark } from './composables/useAudioBookmarks'
-import { useSeekHistory } from './composables/useSeekHistory'
-import { useReadingSession } from '../shared/composables/useReadingSession'
+import { useAudiobookPlayer } from './composables/useAudiobookPlayer'
 import { useFullscreen } from '../shared/composables/useFullscreen'
 
 const { t } = useI18n()
@@ -47,13 +40,51 @@ const { t } = useI18n()
 const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean }>()
 const route = useRoute()
 const router = useRouter()
-const { coverUrl } = useCoverVersions()
 const trackingEnabled = computed(() => !props.peekMode)
 
-const detail = ref<BookDetail | null>(null)
-const manifest = ref<AudiobookManifest | null>(null)
-const loading = ref(true)
-const error = ref<string | null>(null)
+const player = useAudiobookPlayer()
+const {
+  isPlaying,
+  loading,
+  error,
+  detail,
+  manifest,
+  audioFiles,
+  currentFileIndex,
+  absolutePositionSeconds,
+  totalBookDuration,
+  progressPct,
+  currentChapter,
+  canUndoSeek,
+  lastSeekEntry,
+  sleepTimerRemaining,
+  sleepAtChapterEnd,
+  sleepTimerActive,
+  settings,
+  coverSrc: playerCoverSrc,
+  title: playerTitle,
+  attachFullPlayer,
+  detachFullPlayer,
+  open,
+  togglePlay,
+  skipBack: playerSkipBack,
+  skipForward: playerSkipForward,
+  prevTrack,
+  nextTrack,
+  seekToAbsoluteSeconds,
+  undoLastSeek,
+  setSleepTimer,
+  setEndOfChapterSleep,
+  extendSleepTimer,
+  cancelSleepTimer,
+  setPlaybackSpeed,
+  setVolume,
+  setSkipBackSeconds,
+  setSkipForwardSeconds,
+  setTrackingEnabled,
+  notifyActivity,
+} = player
+
 const showChapters = ref(false)
 const chaptersTab = ref<'chapters' | 'bookmarks'>('chapters')
 const showSettings = ref(false)
@@ -67,221 +98,22 @@ const speedButtonRef = ref<HTMLButtonElement | null>(null)
 const sleepPopoverStyle = ref<Record<string, string>>({})
 const speedPopoverStyle = ref<Record<string, string>>({})
 
-// Reset chapters tab to default when sheet closes
 watch(showChapters, (val) => {
   if (!val) chaptersTab.value = 'chapters'
 })
 
-// ── Audio files ───────────────────────────────────────────────────────────────
-
-const audioFiles = computed<AudiobookManifestAsset[]>(() => manifest.value?.assets ?? [])
-
-// ── Progress ──────────────────────────────────────────────────────────────────
-
-const manifestRevision = computed(() => manifest.value?.revision ?? '')
-const progress = useAudioProgress(props.bookId, { trackingEnabled, manifestRevision, assets: audioFiles, onManifestStale: reloadStaleManifest })
-
-async function reloadStaleManifest() {
-  try {
-    const res = await api(`/api/v1/audiobooks/${props.bookId}/manifest`)
-    if (!res.ok || !mounted) return
-    const next = (await res.json()) as AudiobookManifest
-    const current = audioFiles.value
-    // The queue was built from the old track list, so only a manifest with the same tracks can replace it in place.
-    const sameTracks = next.assets.length === current.length && next.assets.every((asset, index) => asset.assetId === current[index]?.assetId)
-    if (!sameTracks) return
-    manifest.value = next
-    progress.flush()
-  } catch {
-    // Progress stays on hold until the manifest can be reloaded.
-  }
-}
-
-// ── Queue (created lazily after files load) ───────────────────────────────────
-
-let queue: ReturnType<typeof useAudioQueue> | null = null
-let stopQueuePlayingWatch: WatchStopHandle | null = null
-let stopQueueErrorWatch: WatchStopHandle | null = null
-const isPlaying = ref(false)
-const currentPosition = ref(0)
-const currentFileIndex = ref(0)
-
-function onFileEnd(assetId: string) {
-  if (!queue) return
-  const endedIdx = audioFiles.value.findIndex((f) => f.assetId === assetId)
-  const nextIdx = (endedIdx >= 0 ? endedIdx : queue.currentIndex.value) + 1
-  if (nextIdx < audioFiles.value.length) {
-    queue.activateIndex(nextIdx, 0)
-    queue.play()
-    isPlaying.value = true
-    session.onActivity()
-  } else {
-    isPlaying.value = false
-  }
-}
-
-function initQueue(startAssetId: string, startPosition: number) {
-  queue = useAudioQueue(
-    props.bookId,
-    audioFiles.value.map((f) => ({
-      assetId: f.assetId,
-      format: f.format,
-      durationMs: f.durationMs,
-    })),
-    onFileEnd,
-  )
-  queue.goToAsset(startAssetId, startPosition)
-  queue.setSpeed(settings.playbackSpeed.value)
-  queue.setVolume(settings.volume.value)
-  stopQueuePlayingWatch?.()
-  stopQueuePlayingWatch = watch(
-    queue.isPlaying,
-    (playing) => {
-      if (isPlaying.value !== playing) {
-        isPlaying.value = playing
-      }
-    },
-    { immediate: true },
-  )
-  stopQueueErrorWatch?.()
-  stopQueueErrorWatch = watch(
-    queue.loadError,
-    (message) => {
-      if (message && !error.value) error.value = message
-    },
-    { immediate: true },
-  )
-  syncRefs()
-  currentPosition.value = startPosition
-  currentFileIndex.value = queue.currentIndex.value
-}
-
-function syncRefs() {
-  if (!queue) return
-  isPlaying.value = queue.isPlaying.value
-  currentPosition.value = queue.position()
-  currentFileIndex.value = queue.currentIndex.value
-  if (queue.loadError.value && !error.value) {
-    error.value = queue.loadError.value
-  }
-}
-
-// ── Settings ──────────────────────────────────────────────────────────────────
-
-const settings = useAudioSettings(
-  (rate) => queue?.setSpeed(rate),
-  (vol) => queue?.setVolume(vol),
+watch(
+  trackingEnabled,
+  (enabled) => {
+    setTrackingEnabled(enabled)
+  },
+  { immediate: true },
 )
-
-// ── Bookmarks ─────────────────────────────────────────────────────────────────
 
 const audioBookmarks = useAudioBookmarks(props.bookId)
 
-// ── Seek history (undo accidental scrubs / jumps) ─────────────────────────────
-
-const seekHistory = useSeekHistory(props.bookId)
-const canUndoSeek = seekHistory.canUndo
-let recordingSeek = false
-
-// ── Reading session ───────────────────────────────────────────────────────────
-
-const session = useReadingSession(props.fileId, () => ({ percentage: progressPct.value }), { trackingEnabled, sessionType: 'listen' })
-
-// ── Ticker (updates position every 500ms while playing) ──────────────────────
-
-let ticker: ReturnType<typeof setInterval> | null = null
-let activityTickCount = 0
-
-function startTicker() {
-  if (ticker) return
-  ticker = setInterval(() => {
-    if (!queue) return
-    const pos = queue.position()
-    currentPosition.value = pos
-    currentFileIndex.value = queue.currentIndex.value
-
-    if (queue.isPlaying.value) {
-      const assetId = audioFiles.value[queue.currentIndex.value]?.assetId
-      if (assetId) progress.update(assetId, pos)
-
-      // Keep the reading session alive during continuous playback (every ~60s)
-      activityTickCount++
-      if (activityTickCount >= 120) {
-        activityTickCount = 0
-        session.onActivity()
-      }
-
-      // End-of-chapter sleep: pause when we advance past the chapter that was
-      // active when the user set the timer.
-      if (sleepAtChapterEnd.value && sleepChapterStartMs !== null) {
-        const curStartMs = currentChapter.value?.startMs ?? null
-        if (curStartMs !== null && curStartMs !== sleepChapterStartMs) {
-          stopTicker()
-          queue?.pause()
-          isPlaying.value = false
-          sleepAtChapterEnd.value = false
-          sleepChapterStartMs = null
-        }
-      }
-    }
-
-    if (queue.loadError.value && !error.value) {
-      error.value = queue.loadError.value
-    }
-  }, 500)
-}
-
-function stopTicker() {
-  if (ticker) {
-    clearInterval(ticker)
-    ticker = null
-  }
-  activityTickCount = 0
-}
-
-watch(isPlaying, (val) => {
-  if (val) startTicker()
-  else {
-    stopTicker()
-    progress.flush()
-  }
-  updateMediaPlaybackState()
-})
-
-let mounted = true
-let mediaSessionArtworkUrl: string | null = null
-let mediaSessionArtworkRevision = 0
-
-function releaseMediaSessionArtwork() {
-  mediaSessionArtworkRevision++
-  if (!mediaSessionArtworkUrl) return
-  URL.revokeObjectURL(mediaSessionArtworkUrl)
-  mediaSessionArtworkUrl = null
-}
-
-onUnmounted(() => {
-  mounted = false
-  releaseMediaSessionArtwork()
-  stopQueuePlayingWatch?.()
-  stopQueuePlayingWatch = null
-  stopQueueErrorWatch?.()
-  stopQueueErrorWatch = null
-  queue?.destroy()
-  stopTicker()
-  progress.flush()
-  cancelSleepTimer()
-  document.removeEventListener('keydown', handleKey)
-  if ('mediaSession' in navigator) {
-    navigator.mediaSession.setActionHandler('play', null)
-    navigator.mediaSession.setActionHandler('pause', null)
-    navigator.mediaSession.setActionHandler('seekbackward', null)
-    navigator.mediaSession.setActionHandler('seekforward', null)
-    navigator.mediaSession.setActionHandler('previoustrack', null)
-    navigator.mediaSession.setActionHandler('nexttrack', null)
-  }
-})
-
 const displayTitle = computed(() => {
+  if (playerTitle.value) return playerTitle.value
   if (!detail.value) return t('reader.audiobook.untitled')
   if (manifest.value?.book.title) return manifest.value.book.title
   if (detail.value.title) return detail.value.title
@@ -290,89 +122,12 @@ const displayTitle = computed(() => {
 
 const coverSeed = computed(() => detail.value?.title ?? detail.value?.folderPath.split('/').pop() ?? String(props.bookId))
 const coverPalette = computed(() => bookCoverPalette(coverSeed.value))
-const coverSrc = computed(() => (detail.value?.coverSource ? coverUrl(props.bookId, 'cover', detail.value.coverVersion, 'audio') : null))
-
-// ── Media Session ─────────────────────────────────────────────────────────────
-
-watch(displayTitle, (newTitle) => {
-  if ('mediaSession' in navigator && navigator.mediaSession.metadata) {
-    navigator.mediaSession.metadata.title = newTitle
-  }
-})
-
-function updateMediaPlaybackState() {
-  if ('mediaSession' in navigator) {
-    navigator.mediaSession.playbackState = isPlaying.value ? 'playing' : 'paused'
-  }
-}
-
-function updateMediaSessionMetadata(book: BookDetail) {
-  if (!('mediaSession' in navigator)) return
-  releaseMediaSessionArtwork()
-  const revision = mediaSessionArtworkRevision
-  const src = book.coverSource ? coverUrl(props.bookId, 'cover', book.coverVersion, 'audio') : null
-  const metadata = (artwork: MediaImage[] = []) =>
-    new MediaMetadata({
-      title: displayTitle.value,
-      artist: book.authors.map((author) => author.name).join(', '),
-      artwork,
-    })
-
-  navigator.mediaSession.metadata = metadata()
-  if (!src) return
-
-  void createCoverFillArtworkUrl(src).then((artworkUrl) => {
-    if (!artworkUrl) return
-    if (!mounted || revision !== mediaSessionArtworkRevision) {
-      URL.revokeObjectURL(artworkUrl)
-      return
-    }
-    mediaSessionArtworkUrl = artworkUrl
-    navigator.mediaSession.metadata = metadata([{ src: artworkUrl, sizes: '512x512', type: 'image/jpeg' }])
-  })
-}
-
-// ── Controls ──────────────────────────────────────────────────────────────────
-
-function togglePlay() {
-  if (!queue) return
-  if (queue.isPlaying.value) {
-    queue.pause()
-    isPlaying.value = false
-  } else {
-    queue.play()
-    isPlaying.value = true
-    session.onActivity()
-  }
-}
-
-function skipBack() {
-  if (!queue) return
-  queue.seek(queue.position() - settings.skipBackSeconds.value)
-  session.onActivity()
-  spawnSkipBubble(skipBackBtnRef.value, `-${settings.skipBackSeconds.value}s`)
-}
-
-function skipForward() {
-  if (!queue) return
-  queue.seek(queue.position() + settings.skipForwardSeconds.value)
-  session.onActivity()
-  spawnSkipBubble(skipForwardBtnRef.value, `+${settings.skipForwardSeconds.value}s`)
-}
-
-// ── Skip bubbles ──────────────────────────────────────────────────────────────
-
-interface SkipBubble {
-  id: number
-  label: string
-  x: number
-  y: number
-}
+const coverSrc = computed(() => playerCoverSrc.value)
 
 const skipBackBtnRef = ref<HTMLButtonElement | null>(null)
 const skipForwardBtnRef = ref<HTMLButtonElement | null>(null)
 let bubbleIdCounter = 0
-const skipBubbles = ref<SkipBubble[]>([])
+const skipBubbles = ref<{ id: number; label: string; x: number; y: number }[]>([])
 
 function spawnSkipBubble(btnEl: HTMLButtonElement | null, label: string) {
   if (!btnEl) return
@@ -384,157 +139,42 @@ function spawnSkipBubble(btnEl: HTMLButtonElement | null, label: string) {
   }, 700)
 }
 
-function recordCurrentPositionForUndo(toAbsoluteSeconds: number) {
-  const assetId = audioFiles.value[currentFileIndex.value]?.assetId
-  if (!assetId) return
-  seekHistory.recordBeforeSeek({
-    fromAbsoluteSeconds: absolutePositionSeconds.value,
-    toAbsoluteSeconds,
-    assetId,
-    positionInFile: currentPosition.value,
-    chapterTitle: currentChapter.value?.title ?? null,
-  })
+function skipBack() {
+  const secs = settings.value?.skipBackSeconds.value ?? 15
+  playerSkipBack()
+  spawnSkipBubble(skipBackBtnRef.value, `-${secs}s`)
 }
 
-function persistSeekProgress(assetId: string | undefined, positionSeconds: number) {
-  if (!assetId || !trackingEnabled.value) return
-  progress.update(assetId, positionSeconds)
-  progress.flush()
-}
-
-function prevTrack() {
-  if (!queue || currentFileIndex.value === 0) return
-  const wasPlaying = isPlaying.value
-  // Adjacent-file jumps always land at 0:00 of the previous file.
-  let priorAbsolute = 0
-  for (let i = 0; i < currentFileIndex.value - 1; i++) {
-    priorAbsolute += (audioFiles.value[i]!.durationMs ?? 0) / 1000
-  }
-  recordCurrentPositionForUndo(priorAbsolute)
-  progress.flush()
-  queue.prevFile()
-  if (wasPlaying) {
-    queue.play()
-    isPlaying.value = true
-  }
-  syncRefs()
-  persistSeekProgress(audioFiles.value[queue.currentIndex.value]?.assetId, queue.position())
-  session.onActivity()
-}
-
-function nextTrack() {
-  if (!queue || currentFileIndex.value >= audioFiles.value.length - 1) return
-  const wasPlaying = isPlaying.value
-  let nextAbsolute = 0
-  for (let i = 0; i <= currentFileIndex.value; i++) {
-    nextAbsolute += (audioFiles.value[i]!.durationMs ?? 0) / 1000
-  }
-  recordCurrentPositionForUndo(nextAbsolute)
-  progress.flush()
-  queue.nextFile()
-  if (wasPlaying) {
-    queue.play()
-    isPlaying.value = true
-  }
-  syncRefs()
-  persistSeekProgress(audioFiles.value[queue.currentIndex.value]?.assetId, queue.position())
-  session.onActivity()
-}
-
-/**
- * `?at=<ms>` opens the book at a point on its whole timeline, such as a chapter picked on the book
- * page. It is consumed once, so a reload resumes from wherever listening got to instead.
- */
-function requestedStart(): { fileIndex: number; posInFile: number } | null {
-  const raw = route.query.at
-  const ms = typeof raw === 'string' && /^\d{1,10}$/.test(raw) ? Number(raw) : null
-  if (ms === null) return null
-  const query = { ...route.query }
-  delete query.at
-  void router.replace({ name: 'reader', params: route.params, query })
-  return fileAndOffsetForSeconds(ms / 1000)
-}
-
-function fileAndOffsetForSeconds(targetSecs: number): { fileIndex: number; posInFile: number } | null {
-  let offset = 0
-  for (let i = 0; i < audioFiles.value.length; i++) {
-    const fileDur = (audioFiles.value[i]!.durationMs ?? 0) / 1000
-    if (i === audioFiles.value.length - 1 || offset + fileDur > targetSecs) {
-      return { fileIndex: i, posInFile: Math.max(0, targetSecs - offset) }
-    }
-    offset += fileDur
-  }
-  return null
-}
-
-// Shared seek: jumps to an absolute book position in seconds.
-// closeSheet=true dismisses the chapter/bookmark sheet after seeking.
-function seekToAbsoluteSeconds(absoluteSecs: number, closeSheet = false) {
-  if (!queue || audioFiles.value.length === 0) return
-  const result = fileAndOffsetForSeconds(absoluteSecs)
-  if (!result) return
-  const { fileIndex, posInFile } = result
-  if (!recordingSeek) {
-    recordCurrentPositionForUndo(absoluteSecs)
-  }
-  const wasPlaying = isPlaying.value
-  if (fileIndex !== queue.currentIndex.value) {
-    queue.activateIndex(fileIndex, posInFile)
-    if (wasPlaying) {
-      queue.play()
-      isPlaying.value = true
-    }
-  } else {
-    queue.seek(posInFile)
-  }
-  currentPosition.value = posInFile
-  currentFileIndex.value = fileIndex
-  persistSeekProgress(audioFiles.value[fileIndex]?.assetId, posInFile)
-  if (closeSheet) showChapters.value = false
-  session.onActivity()
-}
-
-function undoLastSeek() {
-  if (!queue || !canUndoSeek.value) return
-  const currentAssetId = audioFiles.value[currentFileIndex.value]?.assetId
-  const swapWith = currentAssetId
-    ? {
-        absoluteSeconds: absolutePositionSeconds.value,
-        assetId: currentAssetId,
-        positionInFile: currentPosition.value,
-        chapterTitle: currentChapter.value?.title ?? null,
-      }
-    : undefined
-  const previous = seekHistory.pop(swapWith)
-  if (!previous) return
-  recordingSeek = true
-  try {
-    seekToAbsoluteSeconds(previous.absoluteSeconds)
-  } finally {
-    recordingSeek = false
-  }
+function skipForward() {
+  const secs = settings.value?.skipForwardSeconds.value ?? 30
+  playerSkipForward()
+  spawnSkipBubble(skipForwardBtnRef.value, `+${secs}s`)
 }
 
 function handleVolumeChange(event: Event) {
   const val = parseFloat((event.target as HTMLInputElement).value)
-  settings.setVolume(val)
+  setVolume(val)
 }
 
-const volumeTrackStyle = computed(() => ({ '--volume-pct': Math.round(settings.volume.value * 100) + '%' }))
+const volumeTrackStyle = computed(() => ({
+  '--volume-pct': Math.round((settings.value?.volume.value ?? 1) * 100) + '%',
+}))
 
 function selectSpeed(speed: number) {
-  settings.setPlaybackSpeed(speed)
+  setPlaybackSpeed(speed)
   showSpeedPicker.value = false
 }
 
 function speedDown() {
-  const next = Math.round((settings.playbackSpeed.value - 0.05) * 100) / 100
-  settings.setPlaybackSpeed(Math.max(0.5, next))
+  const current = settings.value?.playbackSpeed.value ?? 1
+  const next = Math.round((current - 0.05) * 100) / 100
+  setPlaybackSpeed(Math.max(0.5, next))
 }
 
 function speedUp() {
-  const next = Math.round((settings.playbackSpeed.value + 0.05) * 100) / 100
-  settings.setPlaybackSpeed(Math.min(3.0, next))
+  const current = settings.value?.playbackSpeed.value ?? 1
+  const next = Math.round((current + 0.05) * 100) / 100
+  setPlaybackSpeed(Math.min(3.0, next))
 }
 
 function openSleepTimer() {
@@ -568,51 +208,43 @@ function openSpeedPicker() {
 }
 
 function seekToChapter(chapter: AudiobookManifestChapter) {
-  seekToAbsoluteSeconds(chapter.startMs / 1000, true)
+  seekToAbsoluteSeconds(chapter.startMs / 1000)
+  showChapters.value = false
 }
 
 function seekToBookmark(bm: AudioBookmark) {
-  seekToAbsoluteSeconds(bm.positionMs / 1000, true)
+  seekToAbsoluteSeconds(bm.positionMs / 1000)
+  showChapters.value = false
 }
 
 function deleteBookmark(id: string) {
   audioBookmarks.remove(id)
 }
 
-// ── Bookmarks toggle ──────────────────────────────────────────────────────────
-
 async function toggleBookmark() {
   const nearby = audioBookmarks.bookmarks.value.find((b) => Math.abs(b.positionMs / 1000 - absolutePositionSeconds.value) < 5)
   if (nearby) {
     await audioBookmarks.remove(nearby.id)
   } else {
-    const title = currentChapter.value?.title
+    const titleText = currentChapter.value?.title
       ? `${currentChapter.value.title} - ${formatTime(absolutePositionSeconds.value)}`
       : formatTime(absolutePositionSeconds.value)
-    await audioBookmarks.add(absolutePositionSeconds.value, title, currentChapter.value?.id)
+    await audioBookmarks.add(absolutePositionSeconds.value, titleText, currentChapter.value?.id)
   }
 }
-
-// ── Volume mute toggle ────────────────────────────────────────────────────────
 
 const preMuteVolume = ref<number | null>(null)
 
 function toggleMute() {
-  if (settings.volume.value > 0) {
-    preMuteVolume.value = settings.volume.value
-    settings.setVolume(0)
+  const current = settings.value?.volume.value ?? 1
+  if (current > 0) {
+    preMuteVolume.value = current
+    setVolume(0)
   } else {
-    settings.setVolume(preMuteVolume.value ?? 1)
+    setVolume(preMuteVolume.value ?? 1)
     preMuteVolume.value = null
   }
 }
-
-// ── Sleep timer ───────────────────────────────────────────────────────────────
-
-const sleepTimerRemaining = ref(0)
-const sleepAtChapterEnd = ref(false)
-let sleepChapterStartMs: number | null = null
-let sleepTimerInterval: ReturnType<typeof setInterval> | null = null
 
 const sleepTimerDisplay = computed(() => {
   if (sleepAtChapterEnd.value) return t('reader.audiobook.chapterAbbrev')
@@ -622,57 +254,6 @@ const sleepTimerDisplay = computed(() => {
   const s = secs % 60
   return m > 0 ? `${m}m` : `${s}s`
 })
-
-const sleepTimerActive = computed(() => sleepAtChapterEnd.value || sleepTimerRemaining.value > 0)
-
-function setSleepTimer(minutes: number) {
-  showSleepTimer.value = false
-  if (sleepTimerInterval) clearInterval(sleepTimerInterval)
-  sleepAtChapterEnd.value = false
-  sleepChapterStartMs = null
-  sleepTimerRemaining.value = minutes * 60
-  sleepTimerInterval = setInterval(() => {
-    sleepTimerRemaining.value--
-    if (sleepTimerRemaining.value <= 0) {
-      clearInterval(sleepTimerInterval!)
-      sleepTimerInterval = null
-      queue?.pause()
-    }
-  }, 1000)
-}
-
-function setEndOfChapterSleep() {
-  // If there are no chapters to watch, fall back to a 30-minute timer.
-  if (!manifest.value?.chapters.length) {
-    setSleepTimer(30)
-    return
-  }
-  showSleepTimer.value = false
-  if (sleepTimerInterval) {
-    clearInterval(sleepTimerInterval)
-    sleepTimerInterval = null
-  }
-  sleepTimerRemaining.value = 0
-  sleepAtChapterEnd.value = true
-  sleepChapterStartMs = currentChapter.value?.startMs ?? null
-}
-
-function extendSleepTimer() {
-  sleepTimerRemaining.value += 15 * 60
-}
-
-function cancelSleepTimer() {
-  if (sleepTimerInterval) {
-    clearInterval(sleepTimerInterval)
-    sleepTimerInterval = null
-  }
-  sleepTimerRemaining.value = 0
-  sleepAtChapterEnd.value = false
-  sleepChapterStartMs = null
-  showSleepTimer.value = false
-}
-
-// ── Scrubber drag ─────────────────────────────────────────────────────────────
 
 const scrubberEl = ref<HTMLDivElement | null>(null)
 const scrubberHoverSeconds = ref<number | null>(null)
@@ -731,35 +312,9 @@ async function startTrackedReading() {
   delete query.mode
   await router.replace({ name: 'reader', params: route.params, query })
   await nextTick()
-  const assetId = audioFiles.value[currentFileIndex.value]?.assetId
-  if (assetId) {
-    progress.update(assetId, currentPosition.value)
-    progress.flush()
-  }
-  session.onActivity()
+  setTrackingEnabled(true)
+  notifyActivity()
 }
-
-// ── Computed helpers ──────────────────────────────────────────────────────────
-
-const absolutePositionSeconds = computed(() => {
-  let offset = 0
-  for (let i = 0; i < currentFileIndex.value; i++) {
-    offset += (audioFiles.value[i]!.durationMs ?? 0) / 1000
-  }
-  return offset + currentPosition.value
-})
-
-const absolutePositionMs = computed(() => absolutePositionSeconds.value * 1000)
-
-const totalBookDuration = computed(() => {
-  return (manifest.value?.totalDurationMs ?? 0) / 1000
-})
-
-const progressPct = computed(() => {
-  const total = totalBookDuration.value
-  if (!total) return 0
-  return Math.min((absolutePositionSeconds.value / total) * 100, 100)
-})
 
 const chapterTicks = computed(() => {
   if (!manifest.value?.chapters.length || !totalBookDuration.value) return []
@@ -784,26 +339,12 @@ const bookmarkTicks = computed(() => {
 const chapterDurations = computed<number[]>(() => {
   const chapters = manifest.value?.chapters
   if (!chapters?.length) return []
-  return chapters.map((ch) => {
-    return Math.max(0, (ch.endMs - ch.startMs) / 1000)
-  })
+  return chapters.map((ch) => Math.max(0, (ch.endMs - ch.startMs) / 1000))
 })
 
 const SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0] as const
 
-const currentChapter = computed<AudiobookManifestChapter | null>(() => {
-  const chapters = manifest.value?.chapters
-  if (!chapters?.length) return null
-  const pos = absolutePositionMs.value
-  let current: AudiobookManifestChapter | null = null
-  for (const ch of chapters) {
-    if (ch.startMs <= pos) current = ch
-    else break
-  }
-  return current
-})
-
-const scrubberHoverChapter = computed<AudiobookManifestChapter | null>(() => {
+const scrubberHoverChapter = computed(() => {
   if (scrubberHoverSeconds.value === null) return null
   const chapters = manifest.value?.chapters
   if (!chapters?.length) return null
@@ -817,8 +358,6 @@ const scrubberHoverChapter = computed<AudiobookManifestChapter | null>(() => {
 })
 
 const isNearBookmark = computed(() => audioBookmarks.bookmarks.value.some((b) => Math.abs(b.positionMs / 1000 - absolutePositionSeconds.value) < 5))
-
-// ── Keyboard shortcuts ────────────────────────────────────────────────────────
 
 function handleKey(e: KeyboardEvent) {
   const target = (e.composedPath?.()[0] || e.target) as HTMLElement | null
@@ -835,14 +374,12 @@ function handleKey(e: KeyboardEvent) {
     skipForward()
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
-    settings.setVolume(Math.min(1, settings.volume.value + 0.1))
+    setVolume(Math.min(1, (settings.value?.volume.value ?? 1) + 0.1))
   } else if (e.key === 'ArrowDown') {
     e.preventDefault()
-    settings.setVolume(Math.max(0, settings.volume.value - 0.1))
+    setVolume(Math.max(0, (settings.value?.volume.value ?? 1) - 0.1))
   }
 }
-
-// ── Formatting helpers ────────────────────────────────────────────────────────
 
 function formatTime(seconds: number): string {
   const h = Math.floor(seconds / 3600)
@@ -853,73 +390,48 @@ function formatTime(seconds: number): string {
 }
 
 const undoSeekLabel = computed(() => {
-  const entry = seekHistory.lastEntry.value
+  const entry = lastSeekEntry.value
   if (!entry) return ''
   return t('reader.audiobook.undoSeekTo', { time: formatTime(entry.absoluteSeconds) })
 })
 
-// ── Init ──────────────────────────────────────────────────────────────────────
+/**
+ * `?at=<ms>` opens the book at a point on its whole timeline. Consumed once so a reload
+ * resumes from wherever listening got to instead.
+ */
+function consumeStartAtMs(): number | null {
+  const raw = route.query.at
+  const ms = typeof raw === 'string' && /^\d{1,10}$/.test(raw) ? Number(raw) : null
+  if (ms === null) return null
+  const query = { ...route.query }
+  delete query.at
+  void router.replace({ name: 'reader', params: route.params, query })
+  return ms
+}
+
+let mounted = true
 
 onMounted(async () => {
   document.addEventListener('keydown', handleKey)
-
-  try {
-    const [detailRes, manifestRes] = await Promise.all([
-      api(`/api/v1/books/${props.bookId}`).then((r) => r.json() as Promise<BookDetail>),
-      api(`/api/v1/audiobooks/${props.bookId}/manifest`).then((r) => r.json() as Promise<AudiobookManifest>),
-      progress.load(),
-      settings.init(),
-    ])
-    if (!mounted) return
-    detail.value = detailRes
-    manifest.value = manifestRes
-
-    if ('mediaSession' in navigator) {
-      updateMediaSessionMetadata(detailRes)
-      navigator.mediaSession.setActionHandler('play', togglePlay)
-      navigator.mediaSession.setActionHandler('pause', togglePlay)
-      navigator.mediaSession.setActionHandler('seekbackward', skipBack)
-      navigator.mediaSession.setActionHandler('seekforward', skipForward)
-      navigator.mediaSession.setActionHandler('previoustrack', prevTrack)
-      navigator.mediaSession.setActionHandler('nexttrack', nextTrack)
-      navigator.mediaSession.playbackState = 'none'
-    }
-  } catch (e) {
-    if (!mounted) return
-    error.value = e instanceof Error ? e.message : t('reader.audiobook.loadError')
-    loading.value = false
-    return
-  }
-
-  loading.value = false
-
-  if (!audioFiles.value.length) {
-    error.value = t('reader.audiobook.noAudioFiles')
-    return
-  }
-
-  let startAssetId = audioFiles.value[0]!.assetId
-  let startPosition = 0
-  const requested = requestedStart()
-
-  if (requested) {
-    startAssetId = audioFiles.value[requested.fileIndex]!.assetId
-    startPosition = requested.posInFile
-  } else if (progress.loaded.value && progress.resumeAssetId.value !== null) {
-    startAssetId = progress.resumeAssetId.value
-    startPosition = progress.resumePosition.value
-  } else {
-    const detailAudioFiles =
-      detail.value?.files.filter((file) => file.format && ['m4b', 'm4a', 'mp3', 'opus', 'ogg', 'flac'].includes(file.format.toLowerCase())) ?? []
-    const detailIndex = detailAudioFiles.findIndex((file) => file.id === props.fileId)
-    startAssetId = audioFiles.value[Math.max(0, detailIndex)]?.assetId ?? startAssetId
-  }
-
-  initQueue(startAssetId, startPosition)
+  attachFullPlayer()
+  const startAtMs = consumeStartAtMs()
+  await open({
+    bookId: props.bookId,
+    fileId: props.fileId,
+    trackingEnabled: trackingEnabled.value,
+    startAtMs,
+  })
+  if (!mounted) return
   void audioBookmarks.load()
 })
-</script>
 
+onUnmounted(() => {
+  mounted = false
+  document.removeEventListener('keydown', handleKey)
+  // Keep the engine alive so playback continues while browsing.
+  detachFullPlayer()
+})
+</script>
 <template>
   <div class="fixed inset-0 overflow-hidden select-none">
     <!-- Blurred cover backdrop -->
@@ -1119,7 +631,7 @@ onMounted(async () => {
             >
               <span class="relative inline-flex items-center justify-center w-7 h-7">
                 <RotateCcw class="w-full h-full" />
-                <span class="absolute text-[8px] font-bold leading-none mt-0.5">{{ settings.skipBackSeconds.value }}</span>
+                <span class="absolute text-[8px] font-bold leading-none mt-0.5">{{ settings?.skipBackSeconds?.value ?? 15 }}</span>
               </span>
             </button>
 
@@ -1143,7 +655,7 @@ onMounted(async () => {
             >
               <span class="relative inline-flex items-center justify-center w-7 h-7">
                 <RotateCw class="w-full h-full" />
-                <span class="absolute text-[8px] font-bold leading-none mt-0.5">{{ settings.skipForwardSeconds.value }}</span>
+                <span class="absolute text-[8px] font-bold leading-none mt-0.5">{{ settings?.skipForwardSeconds?.value ?? 30 }}</span>
               </span>
             </button>
 
@@ -1168,7 +680,7 @@ onMounted(async () => {
               @click="openSpeedPicker"
             >
               <span class="flex items-center gap-1 text-sm font-bold leading-5">
-                {{ settings.playbackSpeed.value }}x
+                {{ settings?.playbackSpeed?.value ?? 1 }}x
                 <ChevronUp v-if="showSpeedPicker" class="w-3 h-3 text-white/55" />
                 <ChevronDown v-else class="w-3 h-3 text-white/55" />
               </span>
@@ -1187,14 +699,14 @@ onMounted(async () => {
             <!-- Volume mute toggle -->
             <button
               class="flex flex-col items-center gap-1 px-4 py-2 rounded-2xl hover:bg-white/10 transition-colors"
-              :class="settings.volume.value === 0 ? 'text-white' : 'text-white/65'"
+              :class="(settings?.volume?.value ?? 1) === 0 ? 'text-white' : 'text-white/65'"
               @click="toggleMute"
             >
-              <VolumeX v-if="settings.volume.value === 0" class="w-5 h-5" />
-              <Volume1 v-else-if="settings.volume.value < 0.5" class="w-5 h-5" />
+              <VolumeX v-if="(settings?.volume?.value ?? 1) === 0" class="w-5 h-5" />
+              <Volume1 v-else-if="(settings?.volume?.value ?? 1) < 0.5" class="w-5 h-5" />
               <Volume2 v-else class="w-5 h-5" />
               <span class="text-[10px] font-medium tracking-wide">{{
-                settings.volume.value === 0 ? t('reader.audiobook.muted') : t('reader.audiobook.volume')
+                (settings?.volume?.value ?? 1) === 0 ? t('reader.audiobook.muted') : t('reader.audiobook.volume')
               }}</span>
             </button>
 
@@ -1270,15 +782,15 @@ onMounted(async () => {
             <div class="flex items-center justify-between px-2 mb-2 gap-2">
               <button
                 class="w-7 h-7 flex items-center justify-center rounded-full transition-colors text-white disabled:opacity-30 bg-primary/15 hover:bg-primary/30"
-                :disabled="settings.playbackSpeed.value <= 0.5"
+                :disabled="(settings?.playbackSpeed?.value ?? 1) <= 0.5"
                 @click="speedDown"
               >
                 <Minus class="w-3.5 h-3.5" />
               </button>
-              <span class="text-sm font-bold text-white tabular-nums w-10 text-center">{{ settings.playbackSpeed.value }}x</span>
+              <span class="text-sm font-bold text-white tabular-nums w-10 text-center">{{ settings?.playbackSpeed?.value ?? 1 }}x</span>
               <button
                 class="w-7 h-7 flex items-center justify-center rounded-full transition-colors text-white disabled:opacity-30 bg-primary/15 hover:bg-primary/30"
-                :disabled="settings.playbackSpeed.value >= 3.0"
+                :disabled="(settings?.playbackSpeed?.value ?? 1) >= 3.0"
                 @click="speedUp"
               >
                 <Plus class="w-3.5 h-3.5" />
@@ -1291,7 +803,9 @@ onMounted(async () => {
                 v-for="speed in SPEEDS"
                 :key="speed"
                 class="text-sm text-left px-3 py-2 rounded-lg transition-colors font-medium"
-                :class="settings.playbackSpeed.value === speed ? 'bg-primary/25 text-primary font-semibold' : 'hover:bg-white/10 text-white/70'"
+                :class="
+                  (settings?.playbackSpeed?.value ?? 1) === speed ? 'bg-primary/25 text-primary font-semibold' : 'hover:bg-white/10 text-white/70'
+                "
                 @click="selectSpeed(speed)"
               >
                 {{ speed }}x
@@ -1407,8 +921,8 @@ onMounted(async () => {
                 v-for="secs in [5, 10, 15, 30]"
                 :key="secs"
                 class="h-8 px-3.5 text-xs rounded-full transition-colors font-medium"
-                :class="settings.skipBackSeconds.value === secs ? 'bg-white text-black' : 'bg-white/10 text-white/65 hover:bg-white/20'"
-                @click="() => settings.setSkipBackSeconds(secs)"
+                :class="(settings?.skipBackSeconds?.value ?? 15) === secs ? 'bg-white text-black' : 'bg-white/10 text-white/65 hover:bg-white/20'"
+                @click="() => setSkipBackSeconds(secs)"
               >
                 {{ secs }}s
               </button>
@@ -1421,8 +935,8 @@ onMounted(async () => {
                 v-for="secs in [10, 15, 30, 60]"
                 :key="secs"
                 class="h-8 px-3.5 text-xs rounded-full transition-colors font-medium"
-                :class="settings.skipForwardSeconds.value === secs ? 'bg-white text-black' : 'bg-white/10 text-white/65 hover:bg-white/20'"
-                @click="() => settings.setSkipForwardSeconds(secs)"
+                :class="(settings?.skipForwardSeconds?.value ?? 30) === secs ? 'bg-white text-black' : 'bg-white/10 text-white/65 hover:bg-white/20'"
+                @click="() => setSkipForwardSeconds(secs)"
               >
                 {{ secs }}s
               </button>
@@ -1431,20 +945,20 @@ onMounted(async () => {
           <div>
             <p class="text-[10px] font-semibold text-white/45 uppercase tracking-widest mb-2.5">{{ t('reader.audiobook.volume') }}</p>
             <div class="flex items-center gap-3">
-              <VolumeX v-if="settings.volume.value === 0" class="w-4 h-4 text-white/55 shrink-0" />
-              <Volume1 v-else-if="settings.volume.value < 0.5" class="w-4 h-4 text-white/55 shrink-0" />
+              <VolumeX v-if="(settings?.volume?.value ?? 1) === 0" class="w-4 h-4 text-white/55 shrink-0" />
+              <Volume1 v-else-if="(settings?.volume?.value ?? 1) < 0.5" class="w-4 h-4 text-white/55 shrink-0" />
               <Volume2 v-else class="w-4 h-4 text-white/55 shrink-0" />
               <input
                 type="range"
                 min="0"
                 max="1"
                 step="0.05"
-                :value="settings.volume.value"
+                :value="settings?.volume?.value ?? 1"
                 class="volume-slider flex-1"
                 :style="volumeTrackStyle"
                 @input="handleVolumeChange"
               />
-              <span class="text-xs text-white/45 tabular-nums w-8 text-right">{{ Math.round(settings.volume.value * 100) }}%</span>
+              <span class="text-xs text-white/45 tabular-nums w-8 text-right">{{ Math.round((settings?.volume?.value ?? 1) * 100) }}%</span>
             </div>
           </div>
         </div>

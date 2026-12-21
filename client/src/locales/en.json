@@ -16515,7 +16515,11 @@
       "skipBack": "Skip back",
       "skipForward": "Skip forward",
       "undoSeek": "Undo seek",
-      "undoSeekTo": "Back to {time}"
+      "undoSeekTo": "Back to {time}",
+      "play": "Play",
+      "pause": "Pause",
+      "openFullPlayer": "Open audiobook player",
+      "dismissPlayer": "Stop and dismiss audiobook player"
     },
     "sheet": {
       "expand": "Expand panel",

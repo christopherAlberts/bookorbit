@@ -64,6 +64,9 @@ export function usePrivateLibraryUnlock() {
       const res = await api('/api/v1/auth/private-library/lock', { method: 'POST' })
       if (res.ok) {
         unlocked.value = false
+        void import('@/features/reader/audiobook/composables/useAudiobookPlayer').then(({ useAudiobookPlayer }) => {
+          useAudiobookPlayer().stopIfPrivateLibraryLocked()
+        })
       }
     } catch {
       // Ignore errors on lock

@@ -1,0 +1,316 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { ref } from 'vue'
+import type { AudiobookManifest, BookDetail } from '@bookorbit/types'
+
+const mocks = vi.hoisted(() => {
+  const howls: Array<{
+    options: Record<string, unknown>
+    stateValue: string
+    position: number
+    play: () => number
+    pause: () => unknown
+    stop: () => unknown
+    unload: () => unknown
+    seek: (position?: number) => number
+    duration: () => number
+    rate: () => unknown
+    volume: () => unknown
+    once: (event: string, handler: () => void) => unknown
+    load: () => unknown
+    emitLoad: () => void
+  }> = []
+
+  class MockHowl {
+    readonly options: Record<string, unknown>
+    readonly handlers = new Map<string, () => void>()
+    stateValue = 'unloaded'
+    position = 0
+
+    constructor(options: Record<string, unknown>) {
+      this.options = options
+      howls.push(this)
+    }
+
+    state() {
+      return this.stateValue
+    }
+    once(event: string, handler: () => void) {
+      this.handlers.set(event, handler)
+      return this
+    }
+    load() {
+      this.stateValue = 'loading'
+      return this
+    }
+    emitLoad() {
+      this.stateValue = 'loaded'
+      ;(this.options.onload as () => void)?.()
+      this.handlers.get('load')?.()
+    }
+    play() {
+      ;(this.options.onplay as () => void)?.()
+      return 1
+    }
+    pause() {
+      ;(this.options.onpause as () => void)?.()
+      return this
+    }
+    seek(position?: number) {
+      if (position !== undefined) this.position = position
+      return this.position
+    }
+    duration() {
+      return 600
+    }
+    rate() {
+      return this
+    }
+    volume() {
+      return this
+    }
+    stop() {
+      ;(this.options.onstop as () => void)?.()
+      return this
+    }
+    unload() {
+      this.stateValue = 'unloaded'
+      return this
+    }
+  }
+
+  return {
+    howls,
+    MockHowl,
+    api: vi.fn<(input: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>>(),
+    requestAudioFocus: vi.fn<(owner: string) => void>(),
+    registerAudioFocusOwner: vi.fn<(owner: string, pause: () => void) => void>(),
+    coverUrl: vi.fn().mockReturnValue('/cover.jpg'),
+    createCoverFillArtworkUrl: vi.fn().mockResolvedValue(null),
+  }
+})
+
+vi.mock('howler', () => ({ Howl: mocks.MockHowl }))
+vi.mock('@/lib/api', () => ({ api: mocks.api, refreshAccessToken: vi.fn() }))
+vi.mock('@/lib/audio-focus', () => ({
+  registerAudioFocusOwner: mocks.registerAudioFocusOwner,
+  requestAudioFocus: mocks.requestAudioFocus,
+}))
+vi.mock('@/features/book/composables/useCoverVersions', () => ({
+  useCoverVersions: () => ({ coverUrl: mocks.coverUrl }),
+}))
+vi.mock('@/features/book/lib/cover-fill-artwork', () => ({
+  createCoverFillArtworkUrl: mocks.createCoverFillArtworkUrl,
+}))
+vi.mock('@/features/library/composables/useLibraries', () => ({
+  useLibraries: () => ({ libraries: ref([{ id: 1, name: 'Lib', passwordProtected: true }]) }),
+}))
+vi.mock('../useAudioSettings', () => ({
+  useAudioSettings: () => ({
+    playbackSpeed: ref(1),
+    volume: ref(1),
+    skipBackSeconds: ref(15),
+    skipForwardSeconds: ref(30),
+    init: vi.fn().mockResolvedValue(undefined),
+    setPlaybackSpeed: vi.fn<(rate: number) => void>(),
+    setVolume: vi.fn<(vol: number) => void>(),
+    setSkipBackSeconds: vi.fn<(secs: number) => void>(),
+    setSkipForwardSeconds: vi.fn<(secs: number) => void>(),
+  }),
+}))
+vi.mock('../useAudioProgress', () => ({
+  useAudioProgress: () => ({
+    resumeAssetId: ref<string | null>(null),
+    resumePosition: ref(0),
+    revision: ref(0),
+    loaded: ref(true),
+    load: vi.fn().mockResolvedValue(undefined),
+    update: vi.fn<(assetId: string, positionSeconds: number) => void>(),
+    flush: vi.fn<() => void>(),
+  }),
+}))
+vi.mock('../../../shared/composables/useReadingSession', () => ({
+  useReadingSession: () => ({
+    onActivity: vi.fn<() => void>(),
+    endSession: vi.fn<() => void>(),
+    dispose: vi.fn<() => void>(),
+    elapsedMinutes: ref(0),
+  }),
+}))
+vi.mock('@/services/storage', () => ({
+  storage: {
+    get: vi.fn().mockReturnValue([]),
+    set: vi.fn(),
+    remove: vi.fn(),
+  },
+}))
+
+import { useAudiobookPlayer } from '../useAudiobookPlayer'
+
+const BOOK_ID = 42
+const FILE_ID = 99
+
+function bookDetail(): BookDetail {
+  return {
+    id: BOOK_ID,
+    libraryId: 1,
+    libraryName: 'Lib',
+    status: 'present',
+    folderPath: '/books/Orbit',
+    addedAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: null,
+    title: 'Orbit',
+    subtitle: null,
+    description: null,
+    isbn10: null,
+    isbn13: null,
+    publisher: null,
+    publishedDate: null,
+    publishedYear: null,
+    language: null,
+    pageCount: null,
+    seriesName: null,
+    seriesIndex: null,
+    rating: null,
+    personalNote: null,
+    personalNoteUpdatedAt: null,
+    communityRatings: [],
+    coverSource: null,
+    coverMedia: [],
+    covers: { ebook: null, audio: null },
+    coverVersion: 'v1',
+    hardcoverEditionId: null,
+    providerIds: {},
+    authors: [{ id: 1, name: 'Ada', sortName: 'Ada' }],
+    genres: [],
+    tags: [],
+    files: [
+      {
+        id: FILE_ID,
+        role: 'content',
+        format: 'm4b',
+        filename: 'orbit.m4b',
+        sizeBytes: 100,
+        absolutePath: '/books/Orbit/orbit.m4b',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: 600,
+      },
+    ],
+    lastWrittenAt: null,
+    metadataScore: null,
+    readStatus: null,
+    audioMetadata: null,
+    readAloudSync: {
+      mode: 'auto',
+      state: 'unavailable',
+      unavailableReason: 'no_media_overlay_epub',
+      overlayFileId: null,
+      audioDurationSeconds: null,
+      overlayDurationSeconds: null,
+      durationDifferenceSeconds: null,
+      durationDifferenceRatio: null,
+      koreaderDownloadAvailable: false,
+    },
+    formatPriority: [],
+    comicMetadata: null,
+    customMetadata: [],
+    lockedFields: [],
+    collections: [],
+  }
+}
+
+function manifest(bookId = BOOK_ID): AudiobookManifest {
+  return {
+    schema: 'bookorbit.audiobook-manifest',
+    schemaVersion: 2,
+    revision: 'rev-1',
+    book: { id: bookId, title: 'Orbit', authors: ['Ada'], narrators: [], hasCover: false },
+    assets: [{ assetId: 'a1', fileId: FILE_ID, sequence: 0, format: 'm4b', durationMs: 600_000, sizeBytes: 100, etag: 'e1' }],
+    chapters: [{ id: 'c1', title: 'One', assetId: 'a1', sequence: 0, startMs: 0, endMs: 600_000, assetOffsetMs: 0 }],
+    totalDurationMs: 600_000,
+  }
+}
+
+function stubApis(detail = bookDetail(), man = manifest()) {
+  mocks.api.mockImplementation(async (input: string) => {
+    if (input === `/api/v1/books/${detail.id}`) return { ok: true, status: 200, json: async () => detail }
+    if (input === `/api/v1/audiobooks/${detail.id}/manifest`) return { ok: true, status: 200, json: async () => man }
+    return { ok: true, status: 200, json: async () => ({}) }
+  })
+}
+
+describe('useAudiobookPlayer', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.howls.length = 0
+    useAudiobookPlayer().stop()
+    stubApis()
+  })
+
+  it('keeps playback active across full-player detach/attach without recreating the queue', async () => {
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    expect(mocks.howls).toHaveLength(1)
+    mocks.howls[0]!.emitLoad()
+
+    player.play()
+    expect(player.isPlaying.value).toBe(true)
+    const howlCountAfterPlay = mocks.howls.length
+
+    player.attachFullPlayer()
+    expect(player.fullPlayerOpen.value).toBe(true)
+    player.detachFullPlayer()
+    expect(player.fullPlayerOpen.value).toBe(false)
+    expect(player.isActive.value).toBe(true)
+    expect(player.isPlaying.value).toBe(true)
+
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    expect(mocks.howls).toHaveLength(howlCountAfterPlay)
+    expect(player.isPlaying.value).toBe(true)
+  })
+
+  it('switches books by destroying the previous queue before loading the next', async () => {
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    mocks.howls[0]!.emitLoad()
+    player.play()
+
+    const otherDetail = { ...bookDetail(), id: 43, title: 'Other' }
+    const otherManifest = manifest(43)
+    otherManifest.book.title = 'Other'
+    otherManifest.assets[0]!.assetId = 'a2'
+    stubApis(otherDetail, otherManifest)
+
+    await player.open({ bookId: 43, fileId: FILE_ID })
+    await flushPromises()
+
+    expect(player.bookId.value).toBe(43)
+    expect(player.title.value).toBe('Other')
+    expect(player.isActive.value).toBe(true)
+  })
+
+  it('dismiss stops playback and clears the active book', async () => {
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    mocks.howls[0]!.emitLoad()
+    player.play()
+
+    player.dismiss()
+    expect(player.isActive.value).toBe(false)
+    expect(player.isPlaying.value).toBe(false)
+    expect(player.bookId.value).toBeNull()
+  })
+
+  it('stopIfPrivateLibraryLocked stops when the active book is from a protected library', async () => {
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    expect(player.isActive.value).toBe(true)
+
+    player.stopIfPrivateLibraryLocked()
+    expect(player.isActive.value).toBe(false)
+  })
+})

@@ -10,6 +10,8 @@ export interface AudioProgressOptions {
   manifestRevision: MaybeRef<string>
   assets?: MaybeRef<Pick<AudiobookManifestAsset, 'assetId' | 'durationMs'>[]>
   onManifestStale?: () => void
+  /** When false, the caller must flush on teardown (persistent player). Defaults to true. */
+  autoFlushOnUnmount?: boolean
 }
 
 interface PendingWrite {
@@ -133,7 +135,9 @@ export function useAudioProgress(bookId: number, options: AudioProgressOptions) 
     void flushIfDirty()
   }
 
-  onUnmounted(flush)
+  if (options.autoFlushOnUnmount !== false) {
+    onUnmounted(flush)
+  }
 
   return { resumeAssetId, resumePosition, revision, loaded, load, update, flush }
 }

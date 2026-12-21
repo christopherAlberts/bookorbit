@@ -5,6 +5,7 @@ afterEach(() => {
   releaseAudioFocusOwner('chapter-preview')
   releaseAudioFocusOwner('tts')
   releaseAudioFocusOwner('media-overlay')
+  releaseAudioFocusOwner('audiobook')
 })
 
 describe('audio focus', () => {

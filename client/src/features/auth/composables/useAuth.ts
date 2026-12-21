@@ -72,6 +72,9 @@ function clearAuth() {
   cancelPendingDisplaySettingsSync()
   cancelPendingLocaleSync()
   stopSessionRefresh()
+  void import('@/features/reader/audiobook/composables/useAudiobookPlayer').then(({ useAudiobookPlayer }) => {
+    useAudiobookPlayer().stop()
+  })
   resetLibraries()
   resetSmartScopes()
   resetCollections()

@@ -10,6 +10,7 @@ import { useSessionBootstrap } from '@/features/auth/composables/useSessionBoots
 import ServerReconnectScreen from '@/features/auth/components/ServerReconnectScreen.vue'
 import TtsMiniPlayer from '@/features/tts/components/TtsMiniPlayer.vue'
 import MediaOverlayMiniPlayer from '@/features/reader/media-overlay/components/MediaOverlayMiniPlayer.vue'
+import AudiobookMiniPlayer from '@/features/reader/audiobook/components/AudiobookMiniPlayer.vue'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { resolveRouteViewKey } from '@/router/view-key'
@@ -20,7 +21,8 @@ import { useStoryGuideBuildRequest } from '@/features/story-guide/composables/us
 
 const ReadAloudMenuDialog = defineAsyncComponent(() => import('@/features/read-aloud/components/ReadAloudMenuDialog.vue'))
 
-const TOASTER_BOTTOM = 'max(16px, var(--tts-mini-player-clearance, 0px), var(--chapter-save-bar-clearance, 0px))'
+const TOASTER_BOTTOM =
+  'max(16px, var(--tts-mini-player-clearance, 0px), var(--audiobook-mini-player-clearance, 0px), var(--chapter-save-bar-clearance, 0px))'
 const TOASTER_OFFSET = { right: '16px', bottom: TOASTER_BOTTOM }
 const TOASTER_MOBILE_OFFSET = { ...TOASTER_OFFSET, left: '16px' }
 
@@ -73,6 +75,7 @@ watch(
     <LegalNotices />
     <TtsMiniPlayer />
     <MediaOverlayMiniPlayer />
+    <AudiobookMiniPlayer />
     <Toaster rich-colors position="bottom-right" :visible-toasts="5" :gap="8" :offset="TOASTER_OFFSET" :mobile-offset="TOASTER_MOBILE_OFFSET" />
   </TooltipProvider>
 </template>

@@ -2,91 +2,105 @@ import { ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AudiobookManifest, BookDetail } from '@bookorbit/types'
-import type { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 
 import AudiobookReaderView from '../AudiobookReaderView.vue'
 import BookCoverPlaceholder from '@/features/book/components/BookCoverPlaceholder.vue'
 import CoverFill from '@/features/book/components/CoverFill.vue'
 
-type CoverUrl = ReturnType<typeof useCoverVersions>['coverUrl']
-
 const BOOK_ID = 7
 const FILE_ID = 71
 const COVER_VERSION = 'ebook:2026-09-20T10:00:00.000Z:2026-09-21T12:30:00.000Z'
-const ARTWORK_URL = 'blob:audio-artwork'
 
 const mocks = vi.hoisted(() => ({
-  api: vi.fn<(input: string) => Promise<{ ok: boolean; json: () => Promise<unknown> }>>(),
-  coverUrl: vi.fn<CoverUrl>(),
-  createCoverFillArtworkUrl: vi.fn<(src: string, size?: number) => Promise<string | null>>(),
-  revokeObjectURL: vi.fn<(url: string) => void>(),
+  open: vi.fn<(opts: unknown) => Promise<void>>().mockResolvedValue(undefined),
+  attachFullPlayer: vi.fn<() => void>(),
+  detachFullPlayer: vi.fn<() => void>(),
+  togglePlay: vi.fn<() => void>(),
+  setTrackingEnabled: vi.fn<(enabled: boolean) => void>(),
+  notifyActivity: vi.fn<() => void>(),
 }))
-let activeQueueLoadError: ReturnType<typeof ref<string | null>> | null = null
+
+const isPlaying = ref(false)
+const loading = ref(false)
+const error = ref<string | null>(null)
+const detail = ref<BookDetail | null>(null)
+const manifest = ref<AudiobookManifest | null>(null)
+const audioFiles = ref([])
+const currentPosition = ref(0)
+const currentFileIndex = ref(0)
+const absolutePositionSeconds = ref(0)
+const totalBookDuration = ref(3600)
+const progressPct = ref(0)
+const currentChapter = ref(null)
+const canUndoSeek = ref(false)
+const lastSeekEntry = ref(null)
+const sleepTimerRemaining = ref(0)
+const sleepAtChapterEnd = ref(false)
+const sleepTimerActive = ref(false)
+const coverSrc = ref<string | null>(null)
+const title = ref('The Long Orbit')
+const settings = ref({
+  playbackSpeed: ref(1),
+  volume: ref(1),
+  skipBackSeconds: ref(15),
+  skipForwardSeconds: ref(30),
+  setSkipBackSeconds: vi.fn<(secs: number) => void>(),
+  setSkipForwardSeconds: vi.fn<(secs: number) => void>(),
+})
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { bookId: '7', fileId: '71' }, query: {} }),
-  useRouter: () => ({ back: vi.fn<() => void>(), replace: vi.fn<() => Promise<void>>().mockResolvedValue(undefined) }),
-}))
-
-vi.mock('@/lib/api', () => ({ api: mocks.api }))
-
-vi.mock('@/features/book/composables/useCoverVersions', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/features/book/composables/useCoverVersions')>()
-  return {
-    useCoverVersions: () => {
-      const real = actual.useCoverVersions()
-      mocks.coverUrl.mockImplementation(real.coverUrl)
-      return { ...real, coverUrl: mocks.coverUrl }
-    },
-  }
-})
-
-vi.mock('@/features/book/lib/cover-fill-artwork', () => ({ createCoverFillArtworkUrl: mocks.createCoverFillArtworkUrl }))
-
-vi.mock('../composables/useAudioProgress', () => ({
-  useAudioProgress: () => ({
-    resumeAssetId: ref<string | null>(null),
-    resumePosition: ref(0),
-    revision: ref(0),
-    loaded: ref(true),
-    load: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-    update: vi.fn<(assetId: string, positionSeconds: number) => void>(),
-    flush: vi.fn<() => void>(),
+  useRouter: () => ({
+    back: vi.fn<() => void>(),
+    replace: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    push: vi.fn(),
   }),
 }))
 
-vi.mock('../composables/useAudioQueue', () => ({
-  useAudioQueue: () => ({
-    currentIndex: ref(0),
-    isPlaying: ref(false),
-    loadError: (activeQueueLoadError = ref<string | null>(null)),
-    activateIndex: vi.fn<(index: number, positionSeconds: number) => void>(),
-    play: vi.fn<() => void>(),
-    pause: vi.fn<() => void>(),
-    seek: vi.fn<(positionSeconds: number) => void>(),
-    position: vi.fn<() => number>().mockReturnValue(0),
-    setSpeed: vi.fn<(rate: number) => void>(),
-    setVolume: vi.fn<(volume: number) => void>(),
-    goToAsset: vi.fn<(assetId: string, positionSeconds: number) => void>(),
-    nextFile: vi.fn<() => void>(),
-    prevFile: vi.fn<() => void>(),
-    destroy: vi.fn<() => void>(),
-  }),
-}))
-
-vi.mock('../composables/useAudioSettings', () => ({
-  useAudioSettings: () => ({
-    playbackSpeed: ref(1),
-    volume: ref(1),
-    skipBackSeconds: ref(15),
-    skipForwardSeconds: ref(30),
-    init: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+vi.mock('../composables/useAudiobookPlayer', () => ({
+  useAudiobookPlayer: () => ({
+    isPlaying,
+    loading,
+    error,
+    detail,
+    manifest,
+    audioFiles,
+    currentPosition,
+    currentFileIndex,
+    absolutePositionSeconds,
+    totalBookDuration,
+    progressPct,
+    currentChapter,
+    canUndoSeek,
+    lastSeekEntry,
+    sleepTimerRemaining,
+    sleepAtChapterEnd,
+    sleepTimerActive,
+    settings,
+    coverSrc,
+    title,
+    attachFullPlayer: mocks.attachFullPlayer,
+    detachFullPlayer: mocks.detachFullPlayer,
+    open: mocks.open,
+    togglePlay: mocks.togglePlay,
+    skipBack: vi.fn<() => void>(),
+    skipForward: vi.fn<() => void>(),
+    prevTrack: vi.fn<() => void>(),
+    nextTrack: vi.fn<() => void>(),
+    seekToAbsoluteSeconds: vi.fn<(secs: number) => void>(),
+    undoLastSeek: vi.fn<() => void>(),
+    setSleepTimer: vi.fn<(minutes: number) => void>(),
+    setEndOfChapterSleep: vi.fn<() => void>(),
+    extendSleepTimer: vi.fn<() => void>(),
+    cancelSleepTimer: vi.fn<() => void>(),
     setPlaybackSpeed: vi.fn<(rate: number) => void>(),
-    setVolume: vi.fn<(volume: number) => void>(),
-    setSkipBackSeconds: vi.fn<(seconds: number) => void>(),
-    setSkipForwardSeconds: vi.fn<(seconds: number) => void>(),
+    setVolume: vi.fn<(vol: number) => void>(),
+    setSkipBackSeconds: vi.fn<(secs: number) => void>(),
+    setSkipForwardSeconds: vi.fn<(secs: number) => void>(),
+    setTrackingEnabled: mocks.setTrackingEnabled,
+    notifyActivity: mocks.notifyActivity,
   }),
 }))
 
@@ -97,10 +111,6 @@ vi.mock('../composables/useAudioBookmarks', () => ({
     add: vi.fn<(positionSeconds: number, title: string, chapterId?: string) => Promise<null>>().mockResolvedValue(null),
     remove: vi.fn<(bookmarkId: string) => Promise<void>>().mockResolvedValue(undefined),
   }),
-}))
-
-vi.mock('../../shared/composables/useReadingSession', () => ({
-  useReadingSession: () => ({ onActivity: vi.fn<() => void>() }),
 }))
 
 vi.mock('../../shared/composables/useFullscreen', () => ({
@@ -145,16 +155,6 @@ function bookDetail(overrides: Partial<BookDetail> = {}): BookDetail {
     genres: [],
     tags: [],
     files: [
-      {
-        id: 70,
-        role: 'primary',
-        format: 'epub',
-        filename: 'the-long-orbit.epub',
-        sizeBytes: 1024,
-        absolutePath: '/path/to/library/The Long Orbit/the-long-orbit.epub',
-        createdAt: '2026-09-01T00:00:00.000Z',
-        durationSeconds: null,
-      },
       {
         id: FILE_ID,
         role: 'content',
@@ -202,33 +202,6 @@ function audiobookManifest(): AudiobookManifest {
   }
 }
 
-function serve(detail: BookDetail) {
-  mocks.api.mockImplementation(async (input) => {
-    if (input === `/api/v1/books/${BOOK_ID}`) return { ok: true, json: async () => detail }
-    if (input === `/api/v1/audiobooks/${BOOK_ID}/manifest`) return { ok: true, json: async () => audiobookManifest() }
-    throw new Error(`Unexpected request: ${input}`)
-  })
-}
-
-function stubMediaSession() {
-  const session: { metadata: MediaMetadataInit | null; playbackState: MediaSessionPlaybackState } = { metadata: null, playbackState: 'none' }
-  vi.stubGlobal(
-    'MediaMetadata',
-    class {
-      constructor(init: MediaMetadataInit) {
-        Object.assign(this, init)
-      }
-    },
-  )
-  Object.defineProperty(navigator, 'mediaSession', {
-    configurable: true,
-    value: Object.assign(session, {
-      setActionHandler: vi.fn<(action: MediaSessionAction, handler: MediaSessionActionHandler | null) => void>(),
-    }),
-  })
-  return session
-}
-
 function coverRequest(url: string) {
   const parsed = new URL(url, 'http://localhost')
   return { path: parsed.pathname, medium: parsed.searchParams.get('medium'), version: parsed.searchParams.get('t') }
@@ -255,25 +228,35 @@ async function mountView() {
 describe('AudiobookReaderView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    activeQueueLoadError = null
-    mocks.createCoverFillArtworkUrl.mockResolvedValue(ARTWORK_URL)
-    vi.stubGlobal(
-      'URL',
-      class extends URL {
-        static revokeObjectURL = mocks.revokeObjectURL
-      },
-    )
+    detail.value = bookDetail()
+    manifest.value = audiobookManifest()
+    loading.value = false
+    error.value = null
+    coverSrc.value = `/api/v1/books/${BOOK_ID}/cover?medium=audio&t=${encodeURIComponent(COVER_VERSION)}`
+    title.value = 'The Long Orbit'
   })
 
   afterEach(() => {
     wrapper?.unmount()
     wrapper = null
-    vi.unstubAllGlobals()
-    Reflect.deleteProperty(navigator, 'mediaSession')
+  })
+
+  it('attaches to the persistent player on mount and detaches without stopping on unmount', async () => {
+    await mountView()
+    expect(mocks.attachFullPlayer).toHaveBeenCalledOnce()
+    expect(mocks.open).toHaveBeenCalledWith({
+      bookId: BOOK_ID,
+      fileId: FILE_ID,
+      trackingEnabled: true,
+      startAtMs: null,
+    })
+
+    wrapper!.unmount()
+    wrapper = null
+    expect(mocks.detachFullPlayer).toHaveBeenCalledOnce()
   })
 
   it('draws the cover and backdrop from the audio slot, versioned by coverVersion', async () => {
-    serve(bookDetail())
     const view = await mountView()
 
     const coverFill = view.findComponent(CoverFill)
@@ -285,35 +268,19 @@ describe('AudiobookReaderView', () => {
     const backdrops = backgroundImageUrls(view)
     expect(backdrops.length).toBeGreaterThan(0)
     expect(new Set(backdrops)).toEqual(new Set([src]))
-
-    const requestedCovers = mocks.coverUrl.mock.calls
-    expect(requestedCovers.length).toBeGreaterThan(0)
-    expect(requestedCovers).toEqual(requestedCovers.map(() => [BOOK_ID, 'cover', COVER_VERSION, 'audio']))
     expect(view.findComponent(BookCoverPlaceholder).exists()).toBe(false)
   })
 
-  it('builds the media session artwork from the audio-slot cover', async () => {
-    const session = stubMediaSession()
-    serve(bookDetail())
-    const view = await mountView()
-
-    const src = view.findComponent(CoverFill).props('src')
-    expect(coverRequest(src).medium).toBe('audio')
-    expect(mocks.createCoverFillArtworkUrl).toHaveBeenCalledExactlyOnceWith(src)
-    expect(session.metadata).toMatchObject({
-      title: 'The Long Orbit',
-      artist: 'Ada Vance',
-      artwork: [{ src: ARTWORK_URL, sizes: '512x512', type: 'image/jpeg' }],
+  it('shows the placeholder when the book has no cover', async () => {
+    detail.value = bookDetail({
+      coverSource: null,
+      coverMedia: [],
+      covers: { ebook: null, audio: null },
+      coverVersion: 'legacy:2026-09-01T00:00:00.000Z',
     })
-  })
-
-  it('shows the placeholder and requests no cover when the book has none', async () => {
-    const session = stubMediaSession()
-    serve(bookDetail({ coverSource: null, coverMedia: [], covers: { ebook: null, audio: null }, coverVersion: 'legacy:2026-09-01T00:00:00.000Z' }))
+    coverSrc.value = null
     const view = await mountView()
 
-    expect(mocks.coverUrl).not.toHaveBeenCalled()
-    expect(mocks.createCoverFillArtworkUrl).not.toHaveBeenCalled()
     expect(view.findComponent(CoverFill).exists()).toBe(false)
     expect(view.find('img').exists()).toBe(false)
     expect(backgroundImageUrls(view)).toEqual([])
@@ -321,14 +288,11 @@ describe('AudiobookReaderView', () => {
     const placeholder = view.findComponent(BookCoverPlaceholder)
     expect(placeholder.exists()).toBe(true)
     expect(placeholder.props()).toMatchObject({ title: 'The Long Orbit', authorLine: 'Ada Vance', isAudio: true })
-    expect(session.metadata).toMatchObject({ title: 'The Long Orbit', artist: 'Ada Vance', artwork: [] })
   })
 
   it('shows a queue failure even when playback is idle', async () => {
-    serve(bookDetail())
+    error.value = 'Failed to load audio file'
     const view = await mountView()
-    activeQueueLoadError!.value = 'Failed to load audio file'
-    await flushPromises()
 
     expect(view.text()).toContain('Failed to load audio file')
     expect(view.text()).toContain('reader.audiobook.loadError')
