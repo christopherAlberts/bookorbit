@@ -2,6 +2,7 @@ import { PgDialect, getTableConfig } from 'drizzle-orm/pg-core';
 
 import {
   annotations,
+  audiobookListeningHistory,
   bookmarks,
   readerDefaultPreferences,
   readerPreferences,
@@ -163,5 +164,25 @@ describe('reader schema', () => {
     expect(defaultUniqueIndex?.config.columns.map((col) => col.name)).toEqual(['user_id', 'format_group']);
     expect(perBookUniqueIndex?.config.unique).toBe(true);
     expect(perBookUniqueIndex?.config.columns.map((col) => col.name)).toEqual(['user_id', 'book_file_id']);
+  });
+
+  it('stores audiobook listening history keyed by user and book with cascade deletes', () => {
+    const config = getTableConfig(audiobookListeningHistory);
+    const indexNames = config.indexes.map((idx) => idx.config.name);
+    const fkMap = fkByColumn(audiobookListeningHistory);
+    const eventCheck = config.checks.find((c) => c.name === 'alh_event_type_chk');
+
+    expect(audiobookListeningHistory.id.name).toBe('id');
+    expect(indexNames).toContain('alh_user_book_created_idx');
+    expect(indexNames).toContain('alh_book_id_idx');
+    expect(indexNames).toContain('alh_current_file_id_idx');
+    expect(fkMap.get('user_id')?.onDelete).toBe('cascade');
+    expect(fkMap.get('book_id')?.onDelete).toBe('cascade');
+    expect(fkMap.get('current_file_id')?.onDelete).toBe('set null');
+    expect(eventCheck).toBeDefined();
+    const sqlText = new PgDialect().sqlToQuery(eventCheck!.value).sql;
+    expect(sqlText).toContain("'started'");
+    expect(sqlText).toContain("'before_seek'");
+    expect(sqlText).toContain("'checkpoint'");
   });
 });

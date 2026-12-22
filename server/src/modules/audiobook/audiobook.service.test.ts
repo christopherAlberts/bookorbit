@@ -82,6 +82,10 @@ function makeFixture() {
     createAudioBookmark: vi.fn(),
     updateAudioBookmark: vi.fn(),
     deleteAudioBookmark: vi.fn(),
+    findListeningHistory: vi.fn().mockResolvedValue([]),
+    findLatestListeningHistory: vi.fn().mockResolvedValue(null),
+    createListeningHistory: vi.fn(),
+    pruneListeningHistory: vi.fn().mockResolvedValue(undefined),
   };
   const bookService = {
     verifyBookAccess: vi.fn().mockResolvedValue(undefined),
@@ -569,6 +573,122 @@ describe('AudiobookService', () => {
       format: 'mp3',
     });
     expect(bookService.getFileInfo).toHaveBeenCalledWith(11, expect.objectContaining({ id: 7 }));
+  });
+
+  it('records listening history with absolute multi-file position and prunes the log', async () => {
+    const { service, repo } = makeFixture();
+    const manifest = await service.getManifest(30, makeUser());
+    repo.createListeningHistory.mockResolvedValue({
+      id: 9,
+      userId: 7,
+      bookId: 30,
+      currentFileId: 12,
+      assetId: manifest.assets[1]!.assetId,
+      positionSeconds: 5,
+      absolutePositionSeconds: 15.125,
+      percentage: 50.207,
+      chapterTitle: 'Second Part',
+      eventType: 'before_seek',
+      createdAt: new Date('2026-02-01T12:00:00.000Z'),
+    });
+
+    const entry = await service.createListeningHistory(
+      30,
+      {
+        assetId: manifest.assets[1]!.assetId,
+        positionMs: 5_000,
+        absolutePositionMs: 15_125,
+        percentage: 50,
+        chapterTitle: 'Second Part',
+        eventType: 'before_seek',
+      },
+      makeUser(),
+    );
+
+    expect(entry).toMatchObject({
+      id: 9,
+      assetId: manifest.assets[1]!.assetId,
+      positionMs: 5_000,
+      absolutePositionMs: 15_125,
+      eventType: 'before_seek',
+      chapterTitle: 'Second Part',
+    });
+    expect(repo.createListeningHistory).toHaveBeenCalledWith(
+      7,
+      30,
+      expect.objectContaining({
+        currentFileId: 12,
+        positionSeconds: 5,
+        absolutePositionSeconds: 15.125,
+        eventType: 'before_seek',
+      }),
+    );
+    expect(repo.pruneListeningHistory).toHaveBeenCalledWith(7, 30, 200);
+  });
+
+  it('deduplicates rapid identical listening history writes', async () => {
+    const { service, repo } = makeFixture();
+    const manifest = await service.getManifest(30, makeUser());
+    const existing = {
+      id: 3,
+      userId: 7,
+      bookId: 30,
+      currentFileId: 11,
+      assetId: manifest.assets[0]!.assetId,
+      positionSeconds: 2,
+      absolutePositionSeconds: 2,
+      percentage: 6.6,
+      chapterTitle: 'Opening',
+      eventType: 'paused' as const,
+      createdAt: new Date(),
+    };
+    repo.findLatestListeningHistory.mockResolvedValue(existing);
+
+    const entry = await service.createListeningHistory(
+      30,
+      {
+        assetId: manifest.assets[0]!.assetId,
+        positionMs: 2_100,
+        absolutePositionMs: 2_100,
+        percentage: 7,
+        chapterTitle: 'Opening',
+        eventType: 'paused',
+      },
+      makeUser(),
+    );
+
+    expect(entry?.id).toBe(3);
+    expect(repo.createListeningHistory).not.toHaveBeenCalled();
+    expect(repo.pruneListeningHistory).not.toHaveBeenCalled();
+  });
+
+  it('lists listening history newest first after access checks', async () => {
+    const { service, repo, bookService } = makeFixture();
+    repo.findListeningHistory.mockResolvedValue([
+      {
+        id: 2,
+        bookId: 30,
+        assetId: `aud_${FIRST_PUBLIC_ID}`,
+        positionSeconds: 4,
+        absolutePositionSeconds: 4,
+        percentage: 13,
+        chapterTitle: null,
+        eventType: 'checkpoint',
+        createdAt: new Date('2026-02-02T00:00:00.000Z'),
+      },
+    ]);
+
+    const rows = await service.listListeningHistory(30, makeUser());
+
+    expect(bookService.verifyBookAccess).toHaveBeenCalledWith(30, expect.objectContaining({ id: 7 }));
+    expect(rows).toEqual([
+      expect.objectContaining({
+        id: 2,
+        positionMs: 4_000,
+        absolutePositionMs: 4_000,
+        eventType: 'checkpoint',
+      }),
+    ]);
   });
 
   it('requires an actual field when updating an audiobook bookmark', async () => {

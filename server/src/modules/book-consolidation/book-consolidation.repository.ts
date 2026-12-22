@@ -429,6 +429,7 @@ export class BookConsolidationRepository {
     const s = sourceBookId;
 
     await tx.execute(sql`update reading_sessions set book_id = ${k} where book_id = ${s}`);
+    await tx.execute(sql`update audiobook_listening_history set book_id = ${k} where book_id = ${s}`);
     await tx.execute(sql`
       update reading_session_sync_cursors c set book_id = ${k}
       where c.book_id = ${s} and not exists (
@@ -633,6 +634,7 @@ export class BookConsolidationRepository {
           or exists (select 1 from user_book_ratings where book_id = ${bookId})
           or exists (select 1 from collection_books where book_id = ${bookId})
           or exists (select 1 from audiobook_progress where book_id = ${bookId})
+          or exists (select 1 from audiobook_listening_history where book_id = ${bookId})
           or exists (select 1 from kobo_book_entitlements where book_id = ${bookId})
           or exists (select 1 from hardcover_book_state where book_id = ${bookId})
           or exists (select 1 from storygraph_book_state where book_id = ${bookId})
@@ -944,6 +946,7 @@ export class BookConsolidationRepository {
       await tx.execute(sql`update ${table} set book_file_id = ${w} where book_file_id = ${l}`);
     }
     await tx.execute(sql`update audiobook_progress set current_file_id = ${w} where current_file_id = ${l}`);
+    await tx.execute(sql`update audiobook_listening_history set current_file_id = ${w} where current_file_id = ${l}`);
     await tx.execute(sql`update read_aloud_jobs set output_file_id = ${w} where output_file_id = ${l}`);
     await tx.execute(sql`update read_aloud_jobs set replace_file_id = ${w} where replace_file_id = ${l}`);
     await tx.execute(sql`update story_guide_imports set file_id = ${w} where file_id = ${l}`);

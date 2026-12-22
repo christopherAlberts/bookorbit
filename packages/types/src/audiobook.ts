@@ -303,6 +303,37 @@ export interface UpdateAudiobookBookmark {
   note?: string | null;
 }
 
+export const AUDIOBOOK_LISTENING_HISTORY_EVENT_TYPES = ["started", "paused", "before_seek", "checkpoint"] as const;
+export type AudiobookListeningHistoryEventType = (typeof AUDIOBOOK_LISTENING_HISTORY_EVENT_TYPES)[number];
+
+/** Soft cap of retained rows per (user, book). Oldest entries are pruned after inserts. */
+export const AUDIOBOOK_LISTENING_HISTORY_MAX_ENTRIES = 200;
+
+export interface AudiobookListeningHistoryEntry {
+  id: number;
+  bookId: number;
+  assetId: string;
+  /** Offset within the current asset, in milliseconds. */
+  positionMs: number;
+  /** Absolute book timeline position in milliseconds. */
+  absolutePositionMs: number;
+  percentage: number;
+  chapterTitle: string | null;
+  eventType: AudiobookListeningHistoryEventType;
+  createdAt: string;
+}
+
+export interface CreateAudiobookListeningHistoryEntry {
+  assetId: string;
+  /** Offset within the current asset, in milliseconds. */
+  positionMs: number;
+  /** Absolute book timeline position in milliseconds. */
+  absolutePositionMs: number;
+  percentage: number;
+  chapterTitle?: string | null;
+  eventType: AudiobookListeningHistoryEventType;
+}
+
 export interface NarratorRef {
   id: number;
   name: string;

@@ -34,6 +34,8 @@ const progressPct = ref(0)
 const currentChapter = ref(null)
 const canUndoSeek = ref(false)
 const lastSeekEntry = ref(null)
+const listeningHistoryEntries = ref([])
+const listeningHistoryLoading = ref(false)
 const sleepTimerRemaining = ref(0)
 const sleepAtChapterEnd = ref(false)
 const sleepTimerActive = ref(false)
@@ -75,6 +77,9 @@ vi.mock('../composables/useAudiobookPlayer', () => ({
     currentChapter,
     canUndoSeek,
     lastSeekEntry,
+    listeningHistoryEntries,
+    listeningHistoryLoading,
+    reloadListeningHistory: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     sleepTimerRemaining,
     sleepAtChapterEnd,
     sleepTimerActive,
