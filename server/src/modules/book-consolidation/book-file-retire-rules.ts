@@ -17,6 +17,7 @@ export const BOOK_FILE_RETIRE_RULES: Readonly<Record<string, BookFileRetireRuleK
   'reading_progress.book_file_id': 'newer-wins',
   'reading_sessions.book_file_id': 'repoint',
   'audiobook_progress.current_file_id': 'repoint',
+  'audiobook_listening_history.current_file_id': 'repoint',
   'reader_preferences.book_file_id': 'survivor-wins',
   'tts_reading_position.book_file_id': 'newer-wins',
   'annotation_positions.book_file_id': 'survivor-wins',

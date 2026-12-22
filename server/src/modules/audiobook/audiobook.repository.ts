@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
-import { audiobookProgress, bookmarks, bookFiles } from '../../db/schema';
+import { audiobookListeningHistory, audiobookProgress, bookmarks, bookFiles, type AudiobookListeningHistoryEventType } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -15,6 +15,16 @@ export interface PlaybackStateWrite {
   capturedAt: Date;
   operationId: string;
   manifestRevision: string;
+}
+
+export interface ListeningHistoryWrite {
+  currentFileId: number | null;
+  assetId: string;
+  positionSeconds: number;
+  absolutePositionSeconds: number;
+  percentage: number;
+  chapterTitle: string | null;
+  eventType: AudiobookListeningHistoryEventType;
 }
 
 @Injectable()
@@ -159,5 +169,44 @@ export class AudiobookRepository {
       )
       .returning({ id: bookmarks.id });
     return rows.length > 0;
+  }
+
+  findListeningHistory(userId: number, bookId: number, limit: number) {
+    return this.db
+      .select()
+      .from(audiobookListeningHistory)
+      .where(and(eq(audiobookListeningHistory.userId, userId), eq(audiobookListeningHistory.bookId, bookId)))
+      .orderBy(desc(audiobookListeningHistory.createdAt), desc(audiobookListeningHistory.id))
+      .limit(limit);
+  }
+
+  async findLatestListeningHistory(userId: number, bookId: number) {
+    const [row] = await this.db
+      .select()
+      .from(audiobookListeningHistory)
+      .where(and(eq(audiobookListeningHistory.userId, userId), eq(audiobookListeningHistory.bookId, bookId)))
+      .orderBy(desc(audiobookListeningHistory.createdAt), desc(audiobookListeningHistory.id))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async createListeningHistory(userId: number, bookId: number, values: ListeningHistoryWrite) {
+    const [row] = await this.db
+      .insert(audiobookListeningHistory)
+      .values({ userId, bookId, ...values })
+      .returning();
+    return row ?? null;
+  }
+
+  async pruneListeningHistory(userId: number, bookId: number, keepLatest: number) {
+    await this.db.execute(sql`
+      delete from audiobook_listening_history
+      where id in (
+        select id from audiobook_listening_history
+        where user_id = ${userId} and book_id = ${bookId}
+        order by created_at desc, id desc
+        offset ${keepLatest}
+      )
+    `);
   }
 }

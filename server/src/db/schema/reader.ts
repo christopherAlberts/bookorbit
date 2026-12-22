@@ -495,6 +495,49 @@ export const audiobookProgress = pgTable(
 export type AudiobookProgress = typeof audiobookProgress.$inferSelect;
 export type NewAudiobookProgress = typeof audiobookProgress.$inferInsert;
 
+export type AudiobookListeningHistoryEventType = 'started' | 'paused' | 'before_seek' | 'checkpoint';
+
+/**
+ * Durable per-user listening log for audiobooks. Captures pre-seek positions, session start/pause,
+ * and periodic checkpoints so a listener can jump back to where they were on a previous day.
+ * Bounded per (user, book) by the service layer (latest N rows).
+ */
+export const audiobookListeningHistory = pgTable(
+  'audiobook_listening_history',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bookId: integer('book_id')
+      .notNull()
+      .references(() => books.id, { onDelete: 'cascade' }),
+    // Matches audiobook_progress: which file plus the offset inside it. Null if the file is gone.
+    currentFileId: integer('current_file_id').references(() => bookFiles.id, { onDelete: 'set null' }),
+    assetId: varchar('asset_id', { length: 64 }).notNull(),
+    // Offset within the current file, in seconds (same unit as audiobook_progress.position_seconds).
+    positionSeconds: real('position_seconds').notNull().default(0),
+    // Absolute book timeline position (sum of preceding file durations + in-file offset).
+    absolutePositionSeconds: real('absolute_position_seconds').notNull().default(0),
+    percentage: real('percentage').notNull().default(0),
+    chapterTitle: varchar('chapter_title', { length: 500 }),
+    eventType: varchar('event_type', { length: 20 }).$type<AudiobookListeningHistoryEventType>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('alh_user_book_created_idx').on(t.userId, t.bookId, t.createdAt),
+    index('alh_book_id_idx').on(t.bookId),
+    index('alh_current_file_id_idx').on(t.currentFileId),
+    check('alh_percentage_range_chk', sql`${t.percentage} >= 0 and ${t.percentage} <= 100`),
+    check('alh_position_seconds_nonnegative_chk', sql`${t.positionSeconds} >= 0`),
+    check('alh_absolute_position_seconds_nonnegative_chk', sql`${t.absolutePositionSeconds} >= 0`),
+    check('alh_event_type_chk', sql`${t.eventType} in ('started', 'paused', 'before_seek', 'checkpoint')`),
+  ],
+);
+
+export type AudiobookListeningHistory = typeof audiobookListeningHistory.$inferSelect;
+export type NewAudiobookListeningHistory = typeof audiobookListeningHistory.$inferInsert;
+
 // Manifest revisions a client may still hold, keyed to the track layout they describe. A playback
 // write naming an older revision is accepted when its positions key matches today's, because the
 // change (chapters, tags) did not move any audio. Released iOS never recovers from a 412.
