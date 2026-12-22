@@ -248,6 +248,21 @@ describe('useAudioQueue media error recovery', () => {
     expect(queue.position()).toBe(143)
   })
 
+  it('does not clamp seeks to a short live duration when the manifest duration is longer', () => {
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 400)
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    howl.position = 400
+    // Simulate Howler reporting only a short/wrong duration while playback is already past it.
+    queue.duration.value = 120
+
+    queue.seek(390)
+
+    expect(howl.position).toBe(390)
+    expect(queue.position()).toBe(390)
+  })
+
   it('keeps the last known position while a seek is still pending load', () => {
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
@@ -260,6 +275,57 @@ describe('useAudioQueue media error recovery', () => {
 
     howl.position = 0
     expect(queue.position()).toBe(200)
+  })
+
+  it('keeps the seek target when Howler transiently reports 0 mid-seek', () => {
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 180)
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    howl.position = 180
+    expect(queue.position()).toBe(180)
+
+    queue.seek(170)
+    // HTML5 currentTime often reads 0 while Howler's pause-then-seek settles.
+    howl.position = 0
+    expect(queue.position()).toBe(170)
+
+    howl.position = 170
+    expect(queue.position()).toBe(170)
+  })
+
+  it('ignores a sudden Howler zero while paused at a substantial position', () => {
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 240)
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    howl.position = 240
+    expect(queue.position()).toBe(240)
+
+    queue.pause()
+    howl.position = 0
+    expect(queue.position()).toBe(240)
+  })
+
+  it('skips backward and forward by seconds within a file after continuous playback', () => {
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 0)
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    queue.play()
+
+    // Simulate the ticker advancing with live Howler time (no manual seeks yet).
+    howl.position = 125
+    expect(queue.position()).toBe(125)
+
+    queue.seek(queue.position() - 10)
+    expect(howl.position).toBe(115)
+    expect(queue.position()).toBe(115)
+
+    howl.position = 115
+    queue.seek(queue.position() + 30)
+    expect(howl.position).toBe(145)
+    expect(queue.position()).toBe(145)
   })
 
   it('passes Chrome-safe Howler options for m4b assets', () => {

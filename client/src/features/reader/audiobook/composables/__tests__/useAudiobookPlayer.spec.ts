@@ -307,6 +307,152 @@ describe('useAudiobookPlayer', () => {
     expect(player.fileFormat.value).toBe('m4b')
   })
 
+  it('skips back and forward by configured seconds after continuous playback', async () => {
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    player.play()
+
+    // Continuous playback advances Howler without manual seeks; UI tracks absolute time.
+    howl.position = 180
+    player.syncFromQueue()
+    expect(player.absolutePositionSeconds.value).toBe(180)
+
+    player.skipBack()
+    expect(player.absolutePositionSeconds.value).toBe(165)
+    expect(howl.position).toBe(165)
+
+    player.skipForward()
+    expect(player.absolutePositionSeconds.value).toBe(195)
+    expect(howl.position).toBe(195)
+  })
+
+  it('does not jump to the start when Howler reports 0 during skip-back', async () => {
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    player.play()
+
+    howl.position = 240
+    player.syncFromQueue()
+    expect(player.absolutePositionSeconds.value).toBe(240)
+
+    // Simulate the HTML5 mid-seek / paused glitch: Howler returns 0 while the UI still
+    // shows the last good absolute time. Skip must use that displayed time, not the 0.
+    howl.position = 0
+    player.skipBack()
+
+    expect(player.absolutePositionSeconds.value).toBe(225)
+    expect(howl.position).toBe(225)
+    expect(player.currentFileIndex.value).toBe(0)
+  })
+
+  it('does not write listening-history before_seek entries for skip taps', async () => {
+    mocks.api.mockImplementation(async (input: string, init?: RequestInit) => {
+      if (input === `/api/v1/books/${BOOK_ID}`) return { ok: true, status: 200, json: async () => bookDetail() }
+      if (input === `/api/v1/audiobooks/${BOOK_ID}/manifest`) return { ok: true, status: 200, json: async () => manifest() }
+      if (input.includes('/listening-history') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as {
+          eventType: string
+          absolutePositionMs: number
+          positionMs: number
+          percentage: number
+        }
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            id: 1,
+            eventType: body.eventType,
+            absolutePositionMs: body.absolutePositionMs,
+            positionMs: body.positionMs,
+            percentage: body.percentage,
+            chapterTitle: null,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          }),
+        }
+      }
+      if (input.includes('/listening-history')) return { ok: true, status: 200, json: async () => [] }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    howl.position = 300
+    player.syncFromQueue()
+
+    mocks.api.mockClear()
+    player.skipBack()
+    player.skipForward()
+    await flushPromises()
+
+    const skipHistoryPosts = mocks.api.mock.calls.filter(
+      ([url, init]) => typeof url === 'string' && url.includes('/listening-history') && init?.method === 'POST',
+    )
+    expect(skipHistoryPosts).toHaveLength(0)
+
+    player.seekToAbsoluteSeconds(30)
+    await flushPromises()
+
+    const scrubHistoryPosts = mocks.api.mock.calls.filter(
+      ([url, init]) => typeof url === 'string' && url.includes('/listening-history') && init?.method === 'POST',
+    )
+    expect(scrubHistoryPosts.length).toBeGreaterThan(0)
+    const body = JSON.parse(String(scrubHistoryPosts[0]![1]?.body)) as { eventType: string }
+    expect(body.eventType).toBe('before_seek')
+  })
+
+  it('skips across multi-file boundaries on the absolute book timeline', async () => {
+    const audioFileIdB = 100
+    const multi = bookDetail()
+    multi.files = [
+      ...multi.files,
+      {
+        id: audioFileIdB,
+        role: 'content',
+        format: 'mp3',
+        filename: 'orbit-2.mp3',
+        sizeBytes: 100,
+        absolutePath: '/books/Orbit/orbit-2.mp3',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: 300,
+      },
+    ]
+    const man = manifest()
+    man.assets = [
+      { assetId: 'a1', fileId: FILE_ID, sequence: 0, format: 'mp3', durationMs: 300_000, sizeBytes: 100, etag: 'e1' },
+      { assetId: 'a2', fileId: audioFileIdB, sequence: 1, format: 'mp3', durationMs: 300_000, sizeBytes: 100, etag: 'e2' },
+    ]
+    man.totalDurationMs = 600_000
+    stubApis(multi, man)
+
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    mocks.howls[0]!.emitLoad()
+
+    // 5s into file 2 (absolute 305). Skip back 15s should land 10s before the end of file 1.
+    player.seekToAbsoluteSeconds(305)
+    mocks.howls[1]?.emitLoad()
+    expect(player.currentFileIndex.value).toBe(1)
+    expect(player.absolutePositionSeconds.value).toBe(305)
+
+    player.skipBack()
+    expect(player.currentFileIndex.value).toBe(0)
+    expect(player.absolutePositionSeconds.value).toBe(290)
+
+    player.skipForward()
+    expect(player.currentFileIndex.value).toBe(1)
+    expect(player.absolutePositionSeconds.value).toBe(320)
+  })
+
   it('binds lock-screen prev/next track actions to second-based skip, not track changes', async () => {
     const audioFileIdB = 100
     const multi = bookDetail()

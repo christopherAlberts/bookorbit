@@ -9,6 +9,8 @@ export interface AudioFile {
 }
 
 const RECOVERY_COOLDOWN_MS = 5_000
+/** How long to prefer an intentional seek target over flaky HTML5 currentTime reads. */
+const PENDING_SEEK_TRUST_MS = 2_000
 
 function serveUrl(bookId: number, assetId: string): string {
   return `/api/v1/audiobooks/${bookId}/assets/${assetId}/content`
@@ -35,9 +37,11 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   // Only the active Howl and its immediate neighbours are kept alive.
   const howls = new Map<string, Howl>()
 
-  // Pending seek to apply when the current Howl finishes loading.
-  // Using a single variable prevents stacking multiple once('load') seek handlers.
+  // Pending seek to apply when the current Howl finishes loading, and to trust after a
+  // loaded seek while HTML5 currentTime catches up. One variable avoids stacked load handlers.
   let pendingSeek: number | null = null
+  let pendingSeekSetAt = 0
+  let positionBeforePendingSeek = 0
   let playRequested = false
   let recoveryPending = false
   let destroyed = false
@@ -45,6 +49,17 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   let playbackRate = 1
   let playbackVolume = 1
   let lastRecoveryAt: number | null = null
+
+  function setPendingSeek(seconds: number) {
+    positionBeforePendingSeek = currentPosition.value
+    pendingSeek = seconds
+    pendingSeekSetAt = Date.now()
+  }
+
+  function clearPendingSeek() {
+    pendingSeek = null
+    pendingSeekSetAt = 0
+  }
 
   function buildHowl(index: number, allowRecovery = true): Howl {
     const file = files[index]!
@@ -156,7 +171,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
       const prev = howls.get(files[currentIndex.value]!.assetId)
       prev?.stop()
       currentIndex.value = clamped
-      pendingSeek = null
+      clearPendingSeek()
       activationEpoch++
       recoveryPending = false
     }
@@ -169,17 +184,18 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     loadError.value = null
     duration.value = (files[clamped]!.durationMs ?? 0) / 1000
     currentPosition.value = positionSeconds
+    // Keep pendingSeek until position() sees Howler reflect the target (HTML5 seek is async).
+    setPendingSeek(positionSeconds)
 
     if (howl.state() === 'loaded') {
       duration.value = howl.duration()
       howl.seek(positionSeconds)
       currentPosition.value = positionSeconds
     } else {
-      pendingSeek = positionSeconds
       howl.once('load', () => {
         duration.value = howl.duration()
         const seekTo = pendingSeek ?? positionSeconds
-        pendingSeek = null
+        setPendingSeek(seekTo)
         howl.seek(seekTo)
         currentPosition.value = seekTo
       })
@@ -221,25 +237,56 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     const fileDurationMs = files[currentIndex.value]?.durationMs
     const fileDur = fileDurationMs === null || fileDurationMs === undefined ? null : fileDurationMs / 1000
     // Treat 0 as unknown so a not-yet-ready Howl duration cannot clamp every seek to 0:00.
+    // Prefer the larger of live vs manifest duration so a short/wrong Howler duration cannot
+    // clamp an in-progress playhead (and skip) back by minutes.
     const liveDuration = duration.value > 0 ? duration.value : null
     const knownFileDuration = fileDur != null && fileDur > 0 ? fileDur : null
-    const upper = liveDuration ?? knownFileDuration ?? Infinity
+    const knownDurations = [liveDuration, knownFileDuration].filter((d): d is number => d != null)
+    const upper = knownDurations.length > 0 ? Math.max(...knownDurations) : Infinity
     const s = Math.max(0, Math.min(seconds, upper))
+    // Always keep pendingSeek until Howler reports a matching currentTime. Howler's HTML5
+    // seek pauses then resumes asynchronously, and seek() often returns 0 during that window.
+    setPendingSeek(s)
     if (h.state() === 'loaded') {
       h.seek(s)
-    } else {
-      // Store as pending; the activateIndex load handler will apply the latest value.
-      pendingSeek = s
     }
     currentPosition.value = s
   }
 
   function position(): number {
-    if (loadError.value || recoveryPending || pendingSeek !== null) return currentPosition.value
+    if (loadError.value || recoveryPending) return currentPosition.value
+
     const h = currentHowl()
     if (!h || h.state() !== 'loaded') return currentPosition.value
+
     const p = h.seek()
-    if (typeof p === 'number' && Number.isFinite(p)) currentPosition.value = p
+    if (typeof p !== 'number' || !Number.isFinite(p)) return currentPosition.value
+
+    if (pendingSeek !== null) {
+      const withinTrustWindow = Date.now() - pendingSeekSetAt <= PENDING_SEEK_TRUST_MS
+      // Howler caught up to the intentional seek target.
+      if (Math.abs(p - pendingSeek) <= 1.25) {
+        clearPendingSeek()
+        currentPosition.value = p
+        return currentPosition.value
+      }
+      // Mid-seek HTML5 glitches: currentTime briefly reports 0, or still the pre-seek time.
+      const looksLikeSeekGlitch =
+        p < 0.5 || (Math.abs(p - positionBeforePendingSeek) <= 1.25 && Math.abs(pendingSeek - positionBeforePendingSeek) > 1.25)
+      if (looksLikeSeekGlitch && withinTrustWindow) {
+        return currentPosition.value
+      }
+      // Playback advanced past the target, or the trust window ended: follow Howler.
+      clearPendingSeek()
+    }
+
+    // Ignore sudden near-zero Howler reads while we have a substantial known position
+    // (common while paused or mid-seek on streamed m4b/mp3).
+    if (p < 0.5 && currentPosition.value > 1) {
+      return currentPosition.value
+    }
+
+    currentPosition.value = p
     return currentPosition.value
   }
 
