@@ -35,10 +35,14 @@ const mocks = vi.hoisted(() => {
       this.handlers.get('load')?.()
     }
     emitError() {
+      this.stateValue = 'unloaded'
       ;(this.options.onloaderror as (id: number, code: number) => void)(1, 4)
     }
     emitPlayError(message = 'Playback failed') {
       ;(this.options.onplayerror as (id: number, err: unknown) => void)(1, message)
+    }
+    emitEnd() {
+      ;(this.options.onend as () => void)()
     }
     play() {
       this.plays++
@@ -138,17 +142,28 @@ describe('useAudioQueue media error recovery', () => {
     expect(queue.loadError.value).toBeNull()
   })
 
-  it('surfaces a failed refresh without resetting the resume position', async () => {
+  it('still retries media load after a failed refresh and preserves the resume position', async () => {
     mocks.refresh.mockRejectedValue(new Error('refresh failed'))
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    mocks.howls[0]!.emitError()
+    const original = mocks.howls[0]!
+    original.emitLoad()
+    queue.play()
+    original.seek(120)
+    original.emitError()
     await flushPromises()
 
-    expect(mocks.howls).toHaveLength(1)
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+    expect(original.unloaded).toBe(true)
+    const retry = mocks.howls[1]!
+    expect(retry.loads).toBe(1)
     expect(queue.position()).toBe(120)
-    expect(queue.isPlaying.value).toBe(false)
-    expect(queue.loadError.value).toBe('Failed to load audio file')
+    expect(queue.loadError.value).toBeNull()
+
+    retry.emitLoad()
+    expect(retry.position).toBe(120)
+    expect(retry.plays).toBe(1)
+    expect(queue.isPlaying.value).toBe(true)
   })
 
   it('does not refresh indefinitely when the retried media load also fails', async () => {
@@ -365,5 +380,166 @@ describe('useAudioQueue media error recovery', () => {
     howl.emitPlayError('NotAllowedError')
     expect(queue.isPlaying.value).toBe(false)
     expect(queue.loadError.value).toBe('NotAllowedError')
+  })
+
+  it('evicts a preloaded neighbour that fails so advancing creates a fresh Howl', async () => {
+    mocks.refresh.mockResolvedValue('fresh-token')
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const queue = useAudioQueue(7, [file, nextFile], vi.fn())
+    queue.goToAsset(file.assetId, 0)
+    const current = mocks.howls[0]!
+    const neighbour = mocks.howls[1]!
+    expect(neighbour.options).toMatchObject({ src: ['/api/v1/audiobooks/7/assets/aud_next/content'] })
+
+    neighbour.emitError()
+    expect(neighbour.unloaded).toBe(true)
+    expect(queue.loadError.value).toBeNull()
+    expect(queue.currentIndex.value).toBe(0)
+
+    current.emitLoad()
+    queue.play()
+    queue.nextFile()
+    queue.play()
+    await flushPromises()
+
+    expect(queue.currentIndex.value).toBe(1)
+    const replacement = mocks.howls.find((howl) => howl !== current && howl !== neighbour && !howl.unloaded)
+    expect(replacement).toBeDefined()
+    replacement!.emitLoad()
+    expect(replacement!.plays).toBe(1)
+    expect(queue.isPlaying.value).toBe(true)
+    expect(queue.loadError.value).toBeNull()
+  })
+
+  it('advances on file end after a neighbour preload failure, refreshing and continuing playback', async () => {
+    mocks.refresh.mockResolvedValue('fresh-token')
+    const nextFile = { assetId: 'aud_chapter_2', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>((assetId) => {
+      expect(assetId).toBe(file.assetId)
+      queue.nextFile()
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+
+    const first = mocks.howls[0]!
+    const preloadedNext = mocks.howls[1]!
+    first.emitLoad()
+    queue.play()
+    expect(queue.isPlaying.value).toBe(true)
+
+    // Auth cookie expired while the next chapter was preloading.
+    preloadedNext.emitError()
+    expect(preloadedNext.unloaded).toBe(true)
+
+    first.emitEnd()
+    expect(onFileEnd).toHaveBeenCalledOnce()
+    expect(queue.currentIndex.value).toBe(1)
+
+    await flushPromises()
+    const activeNext = mocks.howls.find((howl) => howl !== first && howl !== preloadedNext)
+    expect(activeNext).toBeDefined()
+    activeNext!.emitLoad()
+
+    expect(activeNext!.position).toBe(0)
+    expect(activeNext!.plays).toBe(1)
+    expect(queue.isPlaying.value).toBe(true)
+    expect(queue.loadError.value).toBeNull()
+  })
+
+  it('rebuilds a fresh Howl and resumes when play is tapped after loadError', async () => {
+    mocks.refresh.mockResolvedValue('fresh-token')
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 180)
+    const original = mocks.howls[0]!
+    original.emitLoad()
+    queue.play()
+    original.seek(180)
+
+    original.emitError()
+    await flushPromises()
+    const autoRetry = mocks.howls[1]!
+    autoRetry.emitError()
+    expect(queue.loadError.value).toBe('Failed to load audio file')
+    expect(queue.isPlaying.value).toBe(false)
+    expect(queue.position()).toBe(180)
+
+    mocks.refresh.mockClear()
+    queue.play()
+    await flushPromises()
+
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+    expect(queue.loadError.value).toBeNull()
+    const manualRetry = mocks.howls[2]!
+    expect(manualRetry).toBeDefined()
+    expect(manualRetry.loads).toBe(1)
+    manualRetry.emitLoad()
+
+    expect(manualRetry.position).toBe(180)
+    expect(manualRetry.plays).toBe(1)
+    expect(queue.isPlaying.value).toBe(true)
+    expect(queue.loadError.value).toBeNull()
+  })
+
+  it('still rebuilds and retries play when the explicit refresh fails', async () => {
+    mocks.refresh.mockResolvedValue('fresh-token')
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 90)
+    mocks.howls[0]!.emitError()
+    await flushPromises()
+    mocks.howls[1]!.emitError()
+    expect(queue.loadError.value).toBe('Failed to load audio file')
+
+    mocks.refresh.mockRejectedValue(new Error('refresh failed'))
+    queue.play()
+    await flushPromises()
+
+    const manualRetry = mocks.howls[2]!
+    manualRetry.emitLoad()
+    expect(manualRetry.position).toBe(90)
+    expect(manualRetry.plays).toBe(1)
+    expect(queue.isPlaying.value).toBe(true)
+  })
+
+  it('does not infinite-loop automatic recovery while offline, but play always gets another attempt', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(2_000_000)
+    mocks.refresh.mockResolvedValue('fresh-token')
+    const queue = useAudioQueue(7, [file], vi.fn())
+    queue.goToAsset(file.assetId, 50)
+    mocks.howls[0]!.emitError()
+    await flushPromises()
+    mocks.howls[1]!.emitError()
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+    expect(queue.loadError.value).toBe('Failed to load audio file')
+    const howlsAfterExhaustedRecovery = mocks.howls.length
+
+    // Explicit play always gets another attempt.
+    mocks.refresh.mockClear()
+    queue.play()
+    await flushPromises()
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+    const afterPlay = mocks.howls[howlsAfterExhaustedRecovery]!
+    expect(afterPlay).toBeDefined()
+
+    // The rebuilt Howl may auto-recover once; its allowRecovery=false retry must stop.
+    afterPlay.emitError()
+    await flushPromises()
+    expect(mocks.refresh).toHaveBeenCalledTimes(2)
+    const autoRetry = mocks.howls[howlsAfterExhaustedRecovery + 1]!
+    autoRetry.emitError()
+    expect(mocks.refresh).toHaveBeenCalledTimes(2)
+    expect(mocks.howls).toHaveLength(howlsAfterExhaustedRecovery + 2)
+    expect(queue.loadError.value).toBe('Failed to load audio file')
+
+    // Another explicit play tap still gets a fresh attempt, even inside the cooldown window.
+    now.mockReturnValue(2_001_000)
+    mocks.refresh.mockClear()
+    queue.play()
+    await flushPromises()
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+    const secondManual = mocks.howls[howlsAfterExhaustedRecovery + 2]!
+    secondManual.emitLoad()
+    expect(secondManual.plays).toBe(1)
+    expect(queue.isPlaying.value).toBe(true)
   })
 })

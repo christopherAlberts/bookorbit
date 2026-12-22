@@ -61,6 +61,14 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     pendingSeekSetAt = 0
   }
 
+  function unloadAsset(assetId: string) {
+    const existing = howls.get(assetId)
+    if (!existing) return
+    existing.stop()
+    existing.unload()
+    howls.delete(assetId)
+  }
+
   function buildHowl(index: number, allowRecovery = true): Howl {
     const file = files[index]!
     const fmt = howlerFormat(file.format ?? 'm4b')
@@ -102,7 +110,16 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
         loadError.value = typeof err === 'string' ? err : 'Playback failed'
       },
       onloaderror(_id: number, err: unknown) {
-        if (index !== currentIndex.value || howls.get(file.assetId) !== howl || destroyed || recovering) return
+        if (howls.get(file.assetId) !== howl || destroyed || recovering) return
+
+        // Preloaded neighbours that fail must be evicted. Leaving a dead Howl in the map
+        // makes activateIndex reuse it and permanently wedge chapter transitions.
+        if (index !== currentIndex.value) {
+          howl.unload()
+          howls.delete(file.assetId)
+          return
+        }
+
         isPlaying.value = false
         const message = typeof err === 'string' ? err : 'Failed to load audio file'
         if (!allowRecovery || (lastRecoveryAt !== null && Date.now() - lastRecoveryAt < RECOVERY_COOLDOWN_MS)) {
@@ -116,29 +133,28 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
         recovering = true
         recoveryPending = true
         const epoch = activationEpoch
+        const resumePosition = currentPosition.value
+        // Refresh is best-effort: a 401/network blip must not skip the media reload retry.
         void refreshAccessToken()
+          .catch(() => undefined)
           .then(() => {
-            if (destroyed || epoch !== activationEpoch || index !== currentIndex.value || howls.get(file.assetId) !== howl) return
-            howl.unload()
-            howls.delete(file.assetId)
+            if (destroyed || epoch !== activationEpoch || index !== currentIndex.value || howls.get(file.assetId) !== howl) {
+              if (!destroyed && epoch === activationEpoch) recoveryPending = false
+              recovering = false
+              return
+            }
+            unloadAsset(file.assetId)
             const retry = buildHowl(index, false)
             howls.set(file.assetId, retry)
             retry.once('load', () => {
               if (destroyed || index !== currentIndex.value || howls.get(file.assetId) !== retry) return
-              const position = currentPosition.value
-              retry.seek(position)
+              retry.seek(resumePosition)
+              setPendingSeek(resumePosition)
+              currentPosition.value = resumePosition
               recoveryPending = false
               if (playRequested) retry.play()
             })
             retry.load()
-          })
-          .catch(() => {
-            if (destroyed || epoch !== activationEpoch || index !== currentIndex.value || howls.get(file.assetId) !== howl) return
-            recoveryPending = false
-            playRequested = false
-            loadError.value = message
-          })
-          .finally(() => {
             recovering = false
           })
       },
@@ -165,6 +181,26 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     }
   }
 
+  function prepareHowlForActivation(index: number, positionSeconds: number): Howl {
+    const howl = getOrCreate(index)
+    if (howl.state() === 'loaded') {
+      duration.value = howl.duration()
+      howl.seek(positionSeconds)
+      currentPosition.value = positionSeconds
+      return howl
+    }
+    howl.once('load', () => {
+      if (destroyed || index !== currentIndex.value || howls.get(files[index]!.assetId) !== howl) return
+      duration.value = howl.duration()
+      const seekTo = pendingSeek ?? positionSeconds
+      setPendingSeek(seekTo)
+      howl.seek(seekTo)
+      currentPosition.value = seekTo
+    })
+    howl.load()
+    return howl
+  }
+
   function activateIndex(index: number, positionSeconds = 0) {
     const clamped = Math.max(0, Math.min(index, files.length - 1))
     if (clamped !== currentIndex.value) {
@@ -174,12 +210,9 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
       clearPendingSeek()
       activationEpoch++
       recoveryPending = false
+      // Each file boundary gets its own automatic recovery budget.
+      lastRecoveryAt = null
     }
-
-    const howl = getOrCreate(clamped)
-    if (clamped + 1 < files.length) getOrCreate(clamped + 1)
-    if (clamped - 1 >= 0) getOrCreate(clamped - 1)
-    evictDistant(clamped)
 
     loadError.value = null
     duration.value = (files[clamped]!.durationMs ?? 0) / 1000
@@ -187,20 +220,10 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     // Keep pendingSeek until position() sees Howler reflect the target (HTML5 seek is async).
     setPendingSeek(positionSeconds)
 
-    if (howl.state() === 'loaded') {
-      duration.value = howl.duration()
-      howl.seek(positionSeconds)
-      currentPosition.value = positionSeconds
-    } else {
-      howl.once('load', () => {
-        duration.value = howl.duration()
-        const seekTo = pendingSeek ?? positionSeconds
-        setPendingSeek(seekTo)
-        howl.seek(seekTo)
-        currentPosition.value = seekTo
-      })
-      howl.load()
-    }
+    prepareHowlForActivation(clamped, positionSeconds)
+    if (clamped + 1 < files.length) getOrCreate(clamped + 1)
+    if (clamped - 1 >= 0) getOrCreate(clamped - 1)
+    evictDistant(clamped)
   }
 
   function currentHowl(): Howl | undefined {
@@ -208,12 +231,64 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     return assetId !== undefined ? howls.get(assetId) : undefined
   }
 
+  /**
+   * User-initiated play after a load/playback failure: always rebuild a fresh Howl with a
+   * full recovery budget. Automatic onloaderror recovery stays cooldown-gated so persistent
+   * offline errors cannot loop; an explicit Play tap always gets another attempt.
+   */
+  function rebuildAndPlayFromError() {
+    const index = currentIndex.value
+    const file = files[index]
+    if (!file) return
+
+    lastRecoveryAt = null
+    recoveryPending = true
+    isPlaying.value = false
+    const epoch = activationEpoch
+    const resumePosition = currentPosition.value
+
+    void refreshAccessToken()
+      .catch(() => undefined)
+      .then(() => {
+        if (destroyed || epoch !== activationEpoch || !playRequested || index !== currentIndex.value) {
+          if (!destroyed && epoch === activationEpoch) recoveryPending = false
+          return
+        }
+
+        unloadAsset(file.assetId)
+        const howl = buildHowl(index, true)
+        howls.set(file.assetId, howl)
+        if (index + 1 < files.length) getOrCreate(index + 1)
+        if (index - 1 >= 0) getOrCreate(index - 1)
+        evictDistant(index)
+
+        howl.once('load', () => {
+          if (destroyed || epoch !== activationEpoch || index !== currentIndex.value || howls.get(file.assetId) !== howl) return
+          howl.seek(resumePosition)
+          setPendingSeek(resumePosition)
+          currentPosition.value = resumePosition
+          duration.value = howl.duration()
+          recoveryPending = false
+          if (playRequested) howl.play()
+        })
+        howl.load()
+      })
+  }
+
   function play() {
+    playRequested = true
+    const hadLoadError = loadError.value != null
+    loadError.value = null
+
+    if (hadLoadError) {
+      rebuildAndPlayFromError()
+      return
+    }
+
+    if (recoveryPending) return
     const h = currentHowl()
     if (!h) return
-    playRequested = true
-    loadError.value = null
-    if (recoveryPending) return
+
     const state = h.state()
     if (state === 'unloaded' || state === 'loading') {
       h.once('load', () => {

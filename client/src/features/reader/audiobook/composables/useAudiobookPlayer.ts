@@ -422,7 +422,8 @@ function initQueue(startAssetId: string, startPosition: number, files: AudioFile
   stopQueueErrorWatch = watch(
     queue.loadError,
     (message) => {
-      if (message && !error.value) error.value = message
+      // Clear when the queue recovers so Play remains reachable after a transient failure.
+      error.value = message
     },
     { immediate: true },
   )
@@ -467,6 +468,8 @@ function currentHistorySnapshot() {
 function play() {
   if (!queue) return
   const wasPaused = !queue.isPlaying.value
+  // Drop a stale queue load error so the full-player UI is not stuck on "Failed to load".
+  if (error.value && queue.loadError.value) error.value = null
   requestAudioFocus('audiobook')
   queue.play()
   isPlaying.value = true

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn<(opts: unknown) => Promise<void>>().mockResolvedValue(undefined),
   attachFullPlayer: vi.fn<() => void>(),
   detachFullPlayer: vi.fn<() => void>(),
+  play: vi.fn<() => void>(),
   togglePlay: vi.fn<() => void>(),
   setTrackingEnabled: vi.fn<(enabled: boolean) => void>(),
   notifyActivity: vi.fn<() => void>(),
@@ -89,6 +90,7 @@ vi.mock('../composables/useAudiobookPlayer', () => ({
     attachFullPlayer: mocks.attachFullPlayer,
     detachFullPlayer: mocks.detachFullPlayer,
     open: mocks.open,
+    play: mocks.play,
     togglePlay: mocks.togglePlay,
     skipBack: vi.fn<() => void>(),
     skipForward: vi.fn<() => void>(),
@@ -321,5 +323,6 @@ describe('AudiobookReaderView', () => {
 
     expect(view.text()).toContain('Failed to load audio file')
     expect(view.text()).toContain('reader.audiobook.loadError')
+    expect(view.text()).toContain('common.retry')
   })
 })
