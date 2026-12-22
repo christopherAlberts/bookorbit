@@ -351,6 +351,64 @@ describe('useAudiobookPlayer', () => {
     expect(player.currentFileIndex.value).toBe(0)
   })
 
+  it('does not write listening-history before_seek entries for skip taps', async () => {
+    mocks.api.mockImplementation(async (input: string, init?: RequestInit) => {
+      if (input === `/api/v1/books/${BOOK_ID}`) return { ok: true, status: 200, json: async () => bookDetail() }
+      if (input === `/api/v1/audiobooks/${BOOK_ID}/manifest`) return { ok: true, status: 200, json: async () => manifest() }
+      if (input.includes('/listening-history') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as {
+          eventType: string
+          absolutePositionMs: number
+          positionMs: number
+          percentage: number
+        }
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            id: 1,
+            eventType: body.eventType,
+            absolutePositionMs: body.absolutePositionMs,
+            positionMs: body.positionMs,
+            percentage: body.percentage,
+            chapterTitle: null,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          }),
+        }
+      }
+      if (input.includes('/listening-history')) return { ok: true, status: 200, json: async () => [] }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    const howl = mocks.howls[0]!
+    howl.emitLoad()
+    howl.position = 300
+    player.syncFromQueue()
+
+    mocks.api.mockClear()
+    player.skipBack()
+    player.skipForward()
+    await flushPromises()
+
+    const skipHistoryPosts = mocks.api.mock.calls.filter(
+      ([url, init]) => typeof url === 'string' && url.includes('/listening-history') && init?.method === 'POST',
+    )
+    expect(skipHistoryPosts).toHaveLength(0)
+
+    player.seekToAbsoluteSeconds(30)
+    await flushPromises()
+
+    const scrubHistoryPosts = mocks.api.mock.calls.filter(
+      ([url, init]) => typeof url === 'string' && url.includes('/listening-history') && init?.method === 'POST',
+    )
+    expect(scrubHistoryPosts.length).toBeGreaterThan(0)
+    const body = JSON.parse(String(scrubHistoryPosts[0]![1]?.body)) as { eventType: string }
+    expect(body.eventType).toBe('before_seek')
+  })
+
   it('skips across multi-file boundaries on the absolute book timeline', async () => {
     const audioFileIdB = 100
     const multi = bookDetail()

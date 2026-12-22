@@ -26,6 +26,7 @@ import { contentDispositionHeader } from '../../common/utils/content-disposition
 import { fileValidators, planFileResponse } from '../../common/utils/file-range.utils';
 import { AudiobookService } from './audiobook.service';
 import { CreateAudiobookBookmarkDto } from './dto/create-audiobook-bookmark.dto';
+import { CreateAudiobookListeningHistoryDto } from './dto/create-audiobook-listening-history.dto';
 import { PutAudiobookPlaybackStateDto } from './dto/put-audiobook-playback-state.dto';
 import { UpdateAudiobookBookmarkDto } from './dto/update-audiobook-bookmark.dto';
 
@@ -141,5 +142,21 @@ export class AudiobookController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.service.deleteBookmark(bookId, bookmarkId, user);
+  }
+
+  @ResolvesMergedBook({ params: ['bookId'] })
+  @Get(':bookId/listening-history')
+  listListeningHistory(@Param('bookId', ParseIntPipe) bookId: number, @CurrentUser() user: RequestUser) {
+    return this.service.listListeningHistory(bookId, user);
+  }
+
+  @ResolvesMergedBook({ params: ['bookId'] })
+  @Post(':bookId/listening-history')
+  createListeningHistory(
+    @Param('bookId', ParseIntPipe) bookId: number,
+    @Body() dto: CreateAudiobookListeningHistoryDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.service.createListeningHistory(bookId, dto, user);
   }
 }

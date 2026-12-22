@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  History,
   Maximize,
   Minimize,
   Minus,
@@ -27,10 +28,11 @@ import {
   VolumeX,
   X,
 } from '@lucide/vue'
-import type { AudiobookManifestChapter } from '@bookorbit/types'
+import type { AudiobookListeningHistoryEntry, AudiobookManifestChapter } from '@bookorbit/types'
 import CoverFill from '@/features/book/components/CoverFill.vue'
 import BookCoverPlaceholder from '@/features/book/components/BookCoverPlaceholder.vue'
 import { bookCoverPalette } from '@/features/book/lib/book-cover'
+import ListeningHistoryPanel from './components/ListeningHistoryPanel.vue'
 import { useAudioBookmarks, type AudioBookmark } from './composables/useAudioBookmarks'
 import { useAudiobookPlayer } from './composables/useAudiobookPlayer'
 import { useFullscreen } from '../shared/composables/useFullscreen'
@@ -57,6 +59,9 @@ const {
   currentChapter,
   canUndoSeek,
   lastSeekEntry,
+  listeningHistoryEntries,
+  listeningHistoryLoading,
+  reloadListeningHistory,
   sleepTimerRemaining,
   sleepAtChapterEnd,
   sleepTimerActive,
@@ -87,6 +92,7 @@ const {
 
 const showChapters = ref(false)
 const chaptersTab = ref<'chapters' | 'bookmarks'>('chapters')
+const showHistory = ref(false)
 const showSettings = ref(false)
 const showSleepTimer = ref(false)
 const showSpeedPicker = ref(false)
@@ -100,6 +106,10 @@ const speedPopoverStyle = ref<Record<string, string>>({})
 
 watch(showChapters, (val) => {
   if (!val) chaptersTab.value = 'chapters'
+})
+
+watch(showHistory, (val) => {
+  if (val) void reloadListeningHistory()
 })
 
 watch(
@@ -215,6 +225,31 @@ function seekToChapter(chapter: AudiobookManifestChapter) {
 function seekToBookmark(bm: AudioBookmark) {
   seekToAbsoluteSeconds(bm.positionMs / 1000)
   showChapters.value = false
+}
+
+function toggleChaptersPanel() {
+  showHistory.value = false
+  showSettings.value = false
+  showSleepTimer.value = false
+  showSpeedPicker.value = false
+  showChapters.value = !showChapters.value
+}
+
+function openHistoryPanel() {
+  showChapters.value = false
+  showSettings.value = false
+  showSleepTimer.value = false
+  showSpeedPicker.value = false
+  showHistory.value = !showHistory.value
+}
+
+function closeHistoryPanel() {
+  showHistory.value = false
+}
+
+function seekToHistoryEntry(entry: AudiobookListeningHistoryEntry) {
+  seekToAbsoluteSeconds(entry.absolutePositionMs / 1000)
+  showHistory.value = false
 }
 
 function deleteBookmark(id: string) {
@@ -362,7 +397,7 @@ const isNearBookmark = computed(() => audioBookmarks.bookmarks.value.some((b) =>
 function handleKey(e: KeyboardEvent) {
   const target = (e.composedPath?.()[0] || e.target) as HTMLElement | null
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return
-  if (showChapters.value || showSettings.value || showSleepTimer.value || showSpeedPicker.value) return
+  if (showChapters.value || showHistory.value || showSettings.value || showSleepTimer.value || showSpeedPicker.value) return
   if (e.key === ' ' || e.key === 'k') {
     e.preventDefault()
     togglePlay()
@@ -670,12 +705,12 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Utility row: speed · chapters · volume · sleep -->
-          <div class="flex items-center justify-around w-full max-w-sm">
+          <!-- Utility row: speed · chapters · history · volume · sleep -->
+          <div class="flex items-center justify-around w-full max-w-md">
             <!-- Speed picker button -->
             <button
               ref="speedButtonRef"
-              class="flex flex-col items-center gap-1 px-4 py-2 rounded-2xl hover:bg-white/10 transition-colors"
+              class="flex flex-col items-center gap-1 px-3 py-2 rounded-2xl hover:bg-white/10 transition-colors"
               :class="showSpeedPicker ? 'bg-white/15 text-white' : 'text-white/65'"
               @click="openSpeedPicker"
             >
@@ -689,16 +724,29 @@ onUnmounted(() => {
 
             <!-- Chapters / Bookmarks -->
             <button
-              class="flex flex-col items-center gap-1 px-4 py-2 rounded-2xl hover:bg-white/10 transition-colors text-white/65"
-              @click="showChapters = !showChapters"
+              class="flex flex-col items-center gap-1 px-3 py-2 rounded-2xl hover:bg-white/10 transition-colors"
+              :class="showChapters ? 'bg-white/15 text-white' : 'text-white/65'"
+              @click="toggleChaptersPanel"
             >
               <BookOpen class="w-5 h-5" />
               <span class="text-[10px] font-medium tracking-wide">{{ t('reader.audiobook.chapters') }}</span>
             </button>
 
+            <!-- Listening history -->
+            <button
+              type="button"
+              class="flex flex-col items-center gap-1 px-3 py-2 rounded-2xl hover:bg-white/10 transition-colors"
+              :class="showHistory ? 'bg-white/15 text-white' : 'text-white/65'"
+              :aria-label="t('reader.audiobook.listeningHistory')"
+              @click="openHistoryPanel"
+            >
+              <History class="w-5 h-5" />
+              <span class="text-[10px] font-medium tracking-wide">{{ t('reader.audiobook.history') }}</span>
+            </button>
+
             <!-- Volume mute toggle -->
             <button
-              class="flex flex-col items-center gap-1 px-4 py-2 rounded-2xl hover:bg-white/10 transition-colors"
+              class="flex flex-col items-center gap-1 px-3 py-2 rounded-2xl hover:bg-white/10 transition-colors"
               :class="(settings?.volume?.value ?? 1) === 0 ? 'text-white' : 'text-white/65'"
               @click="toggleMute"
             >
@@ -714,7 +762,7 @@ onUnmounted(() => {
             <div class="relative">
               <button
                 ref="sleepButtonRef"
-                class="flex flex-col items-center gap-1 px-4 py-2 rounded-2xl transition-colors"
+                class="flex flex-col items-center gap-1 px-3 py-2 rounded-2xl transition-colors"
                 :class="sleepTimerActive ? 'bg-white/15 text-white' : 'hover:bg-white/10 text-white/65'"
                 @click="openSleepTimer"
               >
@@ -813,6 +861,22 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
+      </Transition>
+
+      <!-- History sheet backdrop -->
+      <Transition name="fade">
+        <div v-if="showHistory" class="absolute inset-0 z-20 bg-scrim" @click="closeHistoryPanel" />
+      </Transition>
+
+      <!-- Listening history sheet -->
+      <Transition name="slide-up">
+        <ListeningHistoryPanel
+          v-if="showHistory"
+          :entries="listeningHistoryEntries"
+          :loading="listeningHistoryLoading"
+          @close="closeHistoryPanel"
+          @select="seekToHistoryEntry"
+        />
       </Transition>
 
       <!-- Chapter sheet backdrop -->

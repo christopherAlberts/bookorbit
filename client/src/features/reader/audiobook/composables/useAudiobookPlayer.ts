@@ -9,6 +9,7 @@ import { useAudioProgress } from './useAudioProgress'
 import { useAudioQueue, type AudioFile } from './useAudioQueue'
 import { useAudioSettings } from './useAudioSettings'
 import { useSeekHistory, type SeekHistoryEntry } from './useSeekHistory'
+import { useListeningHistory } from './useListeningHistory'
 import { useReadingSession } from '../../shared/composables/useReadingSession'
 
 export interface AudiobookPlayerOpenOptions {
@@ -22,6 +23,7 @@ export interface AudiobookPlayerOpenOptions {
 type ProgressHandle = ReturnType<typeof useAudioProgress>
 type QueueHandle = ReturnType<typeof useAudioQueue>
 type SeekHistoryHandle = ReturnType<typeof useSeekHistory>
+type ListeningHistoryHandle = ReturnType<typeof useListeningHistory>
 type SessionHandle = ReturnType<typeof useReadingSession>
 type SettingsHandle = ReturnType<typeof useAudioSettings>
 
@@ -53,6 +55,7 @@ const absolutePositionSeconds = ref(0)
 let queue: QueueHandle | null = null
 let progress: ProgressHandle | null = null
 let seekHistory: SeekHistoryHandle | null = null
+let listeningHistory: ListeningHistoryHandle | null = null
 let session: SessionHandle | null = null
 const settings = shallowRef<SettingsHandle | null>(null)
 
@@ -76,6 +79,8 @@ const manifestRevision = computed(() => manifest.value?.revision ?? '')
 
 const canUndoSeek = computed(() => seekHistory?.canUndo.value ?? false)
 const lastSeekEntry = computed<SeekHistoryEntry | null>(() => seekHistory?.lastEntry.value ?? null)
+const listeningHistoryEntries = computed(() => listeningHistory?.entries.value ?? [])
+const listeningHistoryLoading = computed(() => listeningHistory?.loading.value ?? false)
 
 const totalBookDuration = computed(() => (manifest.value?.totalDurationMs ?? 0) / 1000)
 
@@ -229,6 +234,17 @@ function startTicker() {
           cancelSleepTimer()
         }
       }
+
+      if (trackingEnabled.value && assetId) {
+        listeningHistory?.maybeCheckpoint({
+          assetId,
+          positionSeconds: pos,
+          absoluteSeconds: absolutePositionSeconds.value,
+          percentage: progressPct.value,
+          chapterTitle: currentChapter.value?.title ?? null,
+          chapterStartMs: currentChapter.value?.startMs ?? null,
+        })
+      }
     }
 
     if (queue.loadError.value && !error.value) {
@@ -279,6 +295,7 @@ function destroyEngine({ clearMetadata = true, bumpGeneration = true }: { clearM
   queue?.destroy()
   queue = null
   seekHistory = null
+  listeningHistory = null
   settings.value = null
   releaseMediaSessionArtwork()
   clearMediaSessionHandlers()
@@ -346,13 +363,22 @@ function persistSeekProgress(assetId: string | undefined, positionSeconds: numbe
 function recordCurrentPositionForUndo(toAbsoluteSeconds: number) {
   const assetId = audioFiles.value[currentFileIndex.value]?.assetId
   if (!assetId || !seekHistory) return
-  seekHistory.recordBeforeSeek({
+  const recorded = seekHistory.recordBeforeSeek({
     fromAbsoluteSeconds: absolutePositionSeconds.value,
     toAbsoluteSeconds,
     assetId,
     positionInFile: currentPosition.value,
     chapterTitle: currentChapter.value?.title ?? null,
   })
+  if (recorded && trackingEnabled.value) {
+    listeningHistory?.recordBeforeSeek({
+      assetId,
+      positionSeconds: currentPosition.value,
+      absoluteSeconds: absolutePositionSeconds.value,
+      percentage: progressPct.value,
+      chapterTitle: currentChapter.value?.title ?? null,
+    })
+  }
 }
 
 async function reloadStaleManifest() {
@@ -426,13 +452,30 @@ function refreshLibraryProtectionFlag() {
   fromPasswordProtectedLibrary.value = resolveLibraryProtection(libraryId.value)
 }
 
+function currentHistorySnapshot() {
+  const assetId = audioFiles.value[currentFileIndex.value]?.assetId
+  if (!assetId) return null
+  return {
+    assetId,
+    positionSeconds: currentPosition.value,
+    absoluteSeconds: absolutePositionSeconds.value,
+    percentage: progressPct.value,
+    chapterTitle: currentChapter.value?.title ?? null,
+  }
+}
+
 function play() {
   if (!queue) return
+  const wasPaused = !queue.isPlaying.value
   requestAudioFocus('audiobook')
   queue.play()
   isPlaying.value = true
   session?.onActivity()
   updateMediaPlaybackState()
+  if (wasPaused && trackingEnabled.value) {
+    const snapshot = currentHistorySnapshot()
+    if (snapshot) listeningHistory?.recordStarted(snapshot)
+  }
 }
 
 function pause() {
@@ -441,6 +484,10 @@ function pause() {
   isPlaying.value = false
   progress?.flush()
   updateMediaPlaybackState()
+  if (trackingEnabled.value) {
+    const snapshot = currentHistorySnapshot()
+    if (snapshot) listeningHistory?.recordPaused(snapshot)
+  }
 }
 
 function togglePlay() {
@@ -454,6 +501,9 @@ function togglePlay() {
  * Howler HTML5 often returns 0 while paused or mid-seek; using that as the skip base
  * jumps to the start of the current file (minutes / previous chapter). Absolute seek
  * also crosses multi-file boundaries correctly.
+ *
+ * Skip does not record undo / listening-history before_seek entries: those are for
+ * intentional scrub/chapter/track jumps, not routine +/- N second taps.
  */
 function skipBySeconds(deltaSeconds: number) {
   if (!queue || !settings.value) return
@@ -696,6 +746,8 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
   })
 
   seekHistory = useSeekHistory(nextBookId)
+  listeningHistory = useListeningHistory(nextBookId)
+  listeningHistory.resetSessionMarkers()
 
   try {
     const [detailRes, manifestRes] = await Promise.all([
@@ -709,6 +761,7 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
       }),
       progress.load(),
       settings.value.init(),
+      nextTracking ? listeningHistory.load() : Promise.resolve(),
     ])
 
     if (generation !== openGeneration || bookId.value !== nextBookId) return
@@ -831,6 +884,9 @@ export function useAudiobookPlayer() {
     currentChapterTitle,
     canUndoSeek,
     lastSeekEntry,
+    listeningHistoryEntries,
+    listeningHistoryLoading,
+    reloadListeningHistory: () => listeningHistory?.load() ?? Promise.resolve(),
     playbackSpeed,
     volume,
     skipBackSeconds,

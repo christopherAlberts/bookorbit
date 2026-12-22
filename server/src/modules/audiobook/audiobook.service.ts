@@ -3,10 +3,12 @@ import { basename } from 'node:path';
 
 import { BadRequestException, ConflictException, Injectable, NotFoundException, PreconditionFailedException } from '@nestjs/common';
 import {
+  AUDIOBOOK_LISTENING_HISTORY_MAX_ENTRIES,
   AUDIOBOOK_MANIFEST_SCHEMA,
   AUDIOBOOK_MANIFEST_VERSION,
   isAudioFormat,
   type AudiobookBookmark,
+  type AudiobookListeningHistoryEntry,
   type AudiobookManifest,
   type AudiobookManifestAsset,
   type AudiobookManifestChapter,
@@ -15,14 +17,19 @@ import {
 
 import type { RequestUser } from '../../common/types/request-user';
 import { orderAudiobookTracks } from '../../common/utils/audiobook-chapters.utils';
-import type { BookmarkRow } from '../../db/schema';
+import type { AudiobookListeningHistory, BookmarkRow } from '../../db/schema';
 import { AchievementEventsService, AUDIOBOOK_PROGRESS_CHANGED_EVENT } from '../achievement/achievement-events.service';
 import { AudiobookChaptersService } from '../audiobook-chapters/audiobook-chapters.service';
 import { BookService } from '../book/book.service';
 import type { CreateAudiobookBookmarkDto } from './dto/create-audiobook-bookmark.dto';
+import type { CreateAudiobookListeningHistoryDto } from './dto/create-audiobook-listening-history.dto';
 import type { PutAudiobookPlaybackStateDto } from './dto/put-audiobook-playback-state.dto';
 import type { UpdateAudiobookBookmarkDto } from './dto/update-audiobook-bookmark.dto';
 import { AudiobookRepository } from './audiobook.repository';
+
+/** Collapse near-identical rapid writes so scrubbing / pause spam does not fill the log. */
+const HISTORY_DEDUPE_ABS_SECONDS = 1;
+const HISTORY_DEDUPE_WINDOW_MS = 30_000;
 
 type AudioFileRow = Awaited<ReturnType<AudiobookRepository['findAudioFiles']>>[number];
 
@@ -225,6 +232,63 @@ export class AudiobookService {
     }
   }
 
+  async listListeningHistory(bookId: number, user: RequestUser): Promise<AudiobookListeningHistoryEntry[]> {
+    await this.bookService.verifyBookAccess(bookId, user);
+    const rows = await this.repo.findListeningHistory(user.id, bookId, AUDIOBOOK_LISTENING_HISTORY_MAX_ENTRIES);
+    return rows.map((row) => this.mapListeningHistory(row));
+  }
+
+  async createListeningHistory(
+    bookId: number,
+    dto: CreateAudiobookListeningHistoryDto,
+    user: RequestUser,
+  ): Promise<AudiobookListeningHistoryEntry | null> {
+    const context = await this.loadManifestContext(bookId, user);
+    const fileIndex = context.files.findIndex((file) => this.assetId(file.publicId) === dto.assetId);
+    if (fileIndex < 0) throw new BadRequestException('assetId does not belong to this audiobook');
+
+    const asset = context.manifest.assets[fileIndex]!;
+    if (asset.durationMs !== null && dto.positionMs > asset.durationMs + DURATION_SLACK_MS) {
+      throw new BadRequestException('positionMs exceeds the asset duration');
+    }
+    const positionMs = asset.durationMs === null ? dto.positionMs : Math.min(dto.positionMs, asset.durationMs);
+    const elapsedBefore = context.manifest.assets.slice(0, fileIndex).reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
+    const absoluteFromAsset = elapsedBefore + positionMs;
+    const totalDurationMs = context.manifest.totalDurationMs;
+    // Prefer the client absolute when it is close; otherwise recompute from the asset layout so
+    // multi-file seeks stay accurate even if the client timeline drifted.
+    const absolutePositionMs =
+      Math.abs(dto.absolutePositionMs - absoluteFromAsset) <= 1_500 ? Math.max(0, dto.absolutePositionMs) : absoluteFromAsset;
+    const percentage =
+      totalDurationMs > 0 ? Math.max(0, Math.min(100, (absolutePositionMs / totalDurationMs) * 100)) : Math.max(0, Math.min(100, dto.percentage));
+
+    const values = {
+      currentFileId: context.files[fileIndex]!.id,
+      assetId: dto.assetId,
+      positionSeconds: positionMs / 1000,
+      absolutePositionSeconds: absolutePositionMs / 1000,
+      percentage,
+      chapterTitle: dto.chapterTitle?.trim() ? dto.chapterTitle.trim().slice(0, 500) : null,
+      eventType: dto.eventType,
+    };
+
+    const latest = await this.repo.findLatestListeningHistory(user.id, bookId);
+    if (
+      latest &&
+      latest.eventType === values.eventType &&
+      latest.assetId === values.assetId &&
+      Math.abs(latest.absolutePositionSeconds - values.absolutePositionSeconds) < HISTORY_DEDUPE_ABS_SECONDS &&
+      Date.now() - latest.createdAt.getTime() < HISTORY_DEDUPE_WINDOW_MS
+    ) {
+      return this.mapListeningHistory(latest);
+    }
+
+    const row = await this.repo.createListeningHistory(user.id, bookId, values);
+    if (!row) return null;
+    await this.repo.pruneListeningHistory(user.id, bookId, AUDIOBOOK_LISTENING_HISTORY_MAX_ENTRIES);
+    return this.mapListeningHistory(row);
+  }
+
   /**
    * Falling ten points means the listener went back, but only between figures taken on the same
    * tracks. One saved before a track was measured, added or replaced is not comparable, and an
@@ -330,6 +394,20 @@ export class AudiobookService {
       note: row.note,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  private mapListeningHistory(row: AudiobookListeningHistory): AudiobookListeningHistoryEntry {
+    return {
+      id: row.id,
+      bookId: row.bookId,
+      assetId: row.assetId,
+      positionMs: Math.max(0, Math.round(row.positionSeconds * 1000)),
+      absolutePositionMs: Math.max(0, Math.round(row.absolutePositionSeconds * 1000)),
+      percentage: row.percentage,
+      chapterTitle: row.chapterTitle,
+      eventType: row.eventType,
+      createdAt: row.createdAt.toISOString(),
     };
   }
 
