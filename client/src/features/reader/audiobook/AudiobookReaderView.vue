@@ -71,6 +71,7 @@ const {
   attachFullPlayer,
   detachFullPlayer,
   open,
+  play,
   togglePlay,
   skipBack: playerSkipBack,
   skipForward: playerSkipForward,
@@ -394,6 +395,10 @@ const scrubberHoverChapter = computed(() => {
 
 const isNearBookmark = computed(() => audioBookmarks.bookmarks.value.some((b) => Math.abs(b.positionMs / 1000 - absolutePositionSeconds.value) < 5))
 
+function retryPlayback() {
+  play()
+}
+
 function handleKey(e: KeyboardEvent) {
   const target = (e.composedPath?.()[0] || e.target) as HTMLElement | null
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return
@@ -493,7 +498,17 @@ onUnmounted(() => {
       <div class="text-center max-w-sm">
         <p class="text-sm font-medium text-white mb-2">{{ t('reader.audiobook.loadError') }}</p>
         <p class="text-xs text-white/50 mb-4">{{ error }}</p>
-        <button class="text-sm text-white/80 underline" @click="router.back">{{ t('reader.header.goBack') }}</button>
+        <div class="flex flex-col items-center gap-3">
+          <button
+            v-if="detail"
+            type="button"
+            class="rounded-md bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90"
+            @click="retryPlayback"
+          >
+            {{ t('common.retry') }}
+          </button>
+          <button type="button" class="text-sm text-white/80 underline" @click="router.back">{{ t('reader.header.goBack') }}</button>
+        </div>
       </div>
     </div>
 
