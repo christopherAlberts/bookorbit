@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useListeningHistory } from '../useListeningHistory'
 
-const apiMock = vi.hoisted(() => vi.fn())
+const apiMock = vi.hoisted(() => vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>())
 
 vi.mock('@/lib/api', () => ({
   api: apiMock,
@@ -14,7 +14,7 @@ function jsonResponse(body: unknown, ok = true, status = 200) {
   return {
     ok,
     status,
-    json: async () => body,
+    json: () => Promise.resolve(body),
   }
 }
 
