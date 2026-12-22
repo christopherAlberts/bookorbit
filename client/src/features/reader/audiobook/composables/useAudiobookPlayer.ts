@@ -449,18 +449,28 @@ function togglePlay() {
   else play()
 }
 
-function skipBack() {
+/**
+ * Skip relative to the displayed book timeline, not a fresh Howler seek() read.
+ * Howler HTML5 often returns 0 while paused or mid-seek; using that as the skip base
+ * jumps to the start of the current file (minutes / previous chapter). Absolute seek
+ * also crosses multi-file boundaries correctly.
+ */
+function skipBySeconds(deltaSeconds: number) {
   if (!queue || !settings.value) return
-  queue.seek(queue.position() - settings.value.skipBackSeconds.value)
-  syncFromQueue()
-  session?.onActivity()
+  const total = totalBookDuration.value
+  const target = absolutePositionSeconds.value + deltaSeconds
+  const clamped = Math.max(0, total > 0 ? Math.min(target, total) : target)
+  seekToAbsoluteSeconds(clamped, { recordUndo: false })
+}
+
+function skipBack() {
+  if (!settings.value) return
+  skipBySeconds(-settings.value.skipBackSeconds.value)
 }
 
 function skipForward() {
-  if (!queue || !settings.value) return
-  queue.seek(queue.position() + settings.value.skipForwardSeconds.value)
-  syncFromQueue()
-  session?.onActivity()
+  if (!settings.value) return
+  skipBySeconds(settings.value.skipForwardSeconds.value)
 }
 
 function prevTrack() {
@@ -501,12 +511,13 @@ function nextTrack() {
   session?.onActivity()
 }
 
-function seekToAbsoluteSeconds(absoluteSecs: number) {
+function seekToAbsoluteSeconds(absoluteSecs: number, options?: { recordUndo?: boolean }) {
   if (!queue || audioFiles.value.length === 0) return
   const result = fileAndOffsetForSeconds(absoluteSecs)
   if (!result) return
   const { fileIndex, posInFile } = result
-  if (!recordingSeek) {
+  const shouldRecordUndo = options?.recordUndo !== false
+  if (shouldRecordUndo && !recordingSeek) {
     recordCurrentPositionForUndo(absoluteSecs)
   }
   const wasPlaying = isPlaying.value
