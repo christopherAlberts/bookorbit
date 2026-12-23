@@ -1,5 +1,5 @@
 import { flushPromises } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Listener = EventListenerOrEventListenerObject
 
@@ -148,6 +148,11 @@ describe('useAudioQueue media error recovery', () => {
     mocks.elements.length = 0
     mocks.refresh.mockReset()
     mocks.refresh.mockResolvedValue('fresh-token')
+    vi.stubGlobal('Audio', mocks.MockAudio)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
     vi.stubGlobal('Audio', mocks.MockAudio)
   })
 
@@ -632,6 +637,52 @@ describe('useAudioQueue media error recovery', () => {
     await flushPromises()
     expect(audio.currentTime).toBe(90)
     expect(queue.isPlaying.value).toBe(true)
+  })
+
+  it('falls back from offlinePlayback to streaming when Cache Storage is missing and the device is online', async () => {
+    const onLeave = vi.fn<() => void>()
+    vi.stubGlobal('navigator', { onLine: true })
+    mocks.refresh.mockResolvedValue('fresh-token')
+    const queue = useAudioQueue(7, [file], vi.fn<() => void>(), {
+      offlinePlayback: true,
+      onLeaveOfflinePlayback: onLeave,
+    })
+    queue.goToAsset(file.assetId, 40)
+    const audio = primary()
+    audio.emitLoaded()
+    queue.play()
+    audio.currentTime = 40
+
+    mocks.refresh.mockClear()
+    audio.emitError()
+    await flushPromises()
+
+    expect(onLeave).toHaveBeenCalledOnce()
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+    expect(audio.src).toContain('recovery=')
+    expect(queue.loadError.value).toBeNull()
+    audio.emitLoaded()
+    await flushPromises()
+    expect(audio.currentTime).toBe(40)
+  })
+
+  it('surfaces a missing-copy message when offlinePlayback fails while the device is offline', async () => {
+    const onLeave = vi.fn<() => void>()
+    vi.stubGlobal('navigator', { onLine: false })
+    const queue = useAudioQueue(7, [file], vi.fn<() => void>(), {
+      offlinePlayback: true,
+      onLeaveOfflinePlayback: onLeave,
+    })
+    queue.goToAsset(file.assetId, 20)
+    primary().emitLoaded()
+    queue.play()
+
+    primary().emitError()
+    await flushPromises()
+
+    expect(onLeave).not.toHaveBeenCalled()
+    expect(mocks.refresh).not.toHaveBeenCalled()
+    expect(queue.loadError.value).toMatch(/missing from this device/i)
   })
 
   it('does not infinite-loop automatic recovery while offline, but play always gets another attempt', async () => {

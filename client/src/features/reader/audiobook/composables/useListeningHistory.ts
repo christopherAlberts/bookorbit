@@ -1,6 +1,7 @@
-import { computed, ref } from 'vue'
+import { computed, ref, unref, type MaybeRef } from 'vue'
 import type { AudiobookListeningHistoryEntry, AudiobookListeningHistoryEventType } from '@bookorbit/types'
 import { api } from '@/lib/api'
+import { queueOfflineListeningHistory } from '../offline/offline-sync'
 
 const CHECKPOINT_INTERVAL_MS = 5 * 60 * 1000
 const PAUSE_MIN_DELTA_SECONDS = 15
@@ -15,7 +16,12 @@ export type ListeningHistoryRecordInput = {
   eventType: AudiobookListeningHistoryEventType
 }
 
-export function useListeningHistory(bookId: number) {
+export type ListeningHistoryOptions = {
+  /** Required to persist listening-history events to IndexedDB when offline. */
+  userId?: MaybeRef<number | null | undefined>
+}
+
+export function useListeningHistory(bookId: number, options: ListeningHistoryOptions = {}) {
   const entries = ref<AudiobookListeningHistoryEntry[]>([])
   const loading = ref(false)
   const loaded = ref(false)
@@ -55,6 +61,25 @@ export function useListeningHistory(bookId: number) {
     return lastLoggedEvent === input.eventType && Math.abs(lastLoggedAbsolute - input.absoluteSeconds) < DEDUPE_ABS_SECONDS
   }
 
+  async function persistOffline(next: ListeningHistoryRecordInput) {
+    const userId = unref(options.userId)
+    if (userId == null) return
+    try {
+      await queueOfflineListeningHistory({
+        userId,
+        bookId,
+        assetId: next.assetId,
+        positionMs: Math.max(0, Math.round(next.positionSeconds * 1000)),
+        absolutePositionMs: Math.max(0, Math.round(next.absoluteSeconds * 1000)),
+        percentage: Math.max(0, Math.min(100, next.percentage)),
+        chapterTitle: next.chapterTitle ?? null,
+        eventType: next.eventType,
+      })
+    } catch {
+      // Keep trying via the in-memory queue on the next record.
+    }
+  }
+
   async function flushQueue() {
     if (inFlight) return
     inFlight = true
@@ -62,26 +87,33 @@ export function useListeningHistory(bookId: number) {
       while (pending.length > 0) {
         const next = pending.shift()!
         if (shouldSkip(next)) continue
-        const res = await api(`/api/v1/audiobooks/${bookId}/listening-history`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            assetId: next.assetId,
-            positionMs: Math.max(0, Math.round(next.positionSeconds * 1000)),
-            absolutePositionMs: Math.max(0, Math.round(next.absoluteSeconds * 1000)),
-            percentage: Math.max(0, Math.min(100, next.percentage)),
-            chapterTitle: next.chapterTitle ?? null,
-            eventType: next.eventType,
-          }),
-        })
-        if (!res.ok) continue
-        const created = (await res.json()) as AudiobookListeningHistoryEntry | null
-        if (!created) continue
-        lastLoggedAbsolute = created.absolutePositionMs / 1000
-        lastLoggedEvent = created.eventType
-        if (created.eventType === 'checkpoint') lastCheckpointAt = Date.now()
-        const withoutDup = entries.value.filter((entry) => entry.id !== created.id)
-        entries.value = [created, ...withoutDup]
+        try {
+          const res = await api(`/api/v1/audiobooks/${bookId}/listening-history`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              assetId: next.assetId,
+              positionMs: Math.max(0, Math.round(next.positionSeconds * 1000)),
+              absolutePositionMs: Math.max(0, Math.round(next.absoluteSeconds * 1000)),
+              percentage: Math.max(0, Math.min(100, next.percentage)),
+              chapterTitle: next.chapterTitle ?? null,
+              eventType: next.eventType,
+            }),
+          })
+          if (!res.ok) {
+            if (res.status >= 500 || res.status === 429 || res.status === 0) await persistOffline(next)
+            continue
+          }
+          const created = (await res.json()) as AudiobookListeningHistoryEntry | null
+          if (!created) continue
+          lastLoggedAbsolute = created.absolutePositionMs / 1000
+          lastLoggedEvent = created.eventType
+          if (created.eventType === 'checkpoint') lastCheckpointAt = Date.now()
+          const withoutDup = entries.value.filter((entry) => entry.id !== created.id)
+          entries.value = [created, ...withoutDup]
+        } catch {
+          await persistOffline(next)
+        }
       }
     } finally {
       inFlight = false

@@ -56,9 +56,11 @@ describe('useDashboardWidgets', () => {
       expect(widgets.value[0]!.type).toBe('reading-streak')
       expect(widgets.value[1]!.type).toBe('completed')
       expect(widgets.value[1]!.enabled).toBe(true)
-      expect(widgets.value[2]!.type).toBe('currently-reading')
-      expect(widgets.value[3]!.type).toBe('reading-goal')
-      expect(widgets.value[4]!.type).toBe('reading-dna')
+      expect(widgets.value[2]!.type).toBe('downloaded-audiobooks')
+      expect(widgets.value[2]!.enabled).toBe(true)
+      expect(widgets.value[3]!.type).toBe('currently-reading')
+      expect(widgets.value[4]!.type).toBe('reading-goal')
+      expect(widgets.value[5]!.type).toBe('reading-dna')
       expect(widgets.value.find((widget) => widget.type === 'long-wait')?.enabled).toBe(false)
       expect(widgets.value.find((widget) => widget.type === 'library-overview')?.enabled).toBe(false)
       expect(widgets.value.find((widget) => widget.type === 'year-projection')?.enabled).toBe(false)
@@ -75,6 +77,21 @@ describe('useDashboardWidgets', () => {
       const completed = result.value.find((widget) => widget.type === 'completed')
       expect(completed).toEqual(expect.objectContaining({ type: 'completed', enabled: true }))
       expect(result.value.slice(0, 2).map((widget) => widget.type)).toEqual(['reading-streak', 'currently-reading'])
+    })
+
+    it('appends the Downloaded Audiobooks widget enabled for existing saved layouts that predate it', () => {
+      const widgets: WidgetConfig[] = [
+        { id: '1', type: 'reading-streak', enabled: true, order: 1 },
+        { id: '13', type: 'completed', enabled: true, order: 2 },
+        { id: '2', type: 'currently-reading', enabled: true, order: 3 },
+      ]
+      setupAuth({ dashboardConfig: { widgets } })
+      const { widgets: result } = useDashboardWidgets()
+
+      const downloaded = result.value.find((widget) => widget.type === 'downloaded-audiobooks')
+      expect(downloaded).toEqual(expect.objectContaining({ type: 'downloaded-audiobooks', enabled: true }))
+      expect(result.value.slice(0, 3).map((widget) => widget.type)).toEqual(['reading-streak', 'completed', 'currently-reading'])
+      expect(result.value.map((widget) => widget.type)).toContain('downloaded-audiobooks')
     })
 
     it('returns user-saved widgets first, then appends any missing types', () => {

@@ -5,6 +5,8 @@ import BookCardFormatBadges from './BookCardFormatBadges.vue'
 import BookCardHoverPanel, { type CardDockAction } from './BookCardHoverPanel.vue'
 import BookCardLabel from './BookCardLabel.vue'
 import CompletedCoverBadge from './CompletedCoverBadge.vue'
+import OfflineAudiobookBadge from './OfflineAudiobookBadge.vue'
+import { useOfflineAudiobooks } from '@/features/reader/audiobook/offline/useOfflineAudiobooks'
 import { bookFormatEntries, fileFormatKey, formatKeyName } from '../lib/book-formats'
 import { cardMediaView } from '../lib/card-media'
 import { cardEditionCount } from '../lib/book-editions'
@@ -128,6 +130,13 @@ const isAudiobook = computed(() => displayMediaKind.value === 'audiobook')
 const isComic = computed(() => displayMediaKind.value === 'comic')
 
 const isMultiTrackAudio = computed(() => formatEntries.value.some((entry) => entry.audio && entry.files.length > 1))
+const { statusFor: offlineStatusFor } = useOfflineAudiobooks()
+const offlineStatus = computed(() => {
+  if (!isAudiobook.value) return null
+  const status = offlineStatusFor(props.book.id)?.status
+  if (!status || status === 'cancelled') return null
+  return status
+})
 
 const { coverUrl, bumpVersion } = useCoverVersions()
 const coverSrc = computed(() => coverUrl(props.book.id, 'thumbnail', props.book.coverVersion, mediaView.value?.coverMedium))
@@ -667,6 +676,12 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
           >
             <component :is="STATUS_ICONS[localReadStatus!]" :size="12" :class="STATUS_COLORS[localReadStatus!]" />
           </div>
+
+          <OfflineAudiobookBadge
+            v-if="offlineStatus"
+            :status="offlineStatus"
+            :position-class="showCompletedBadge || showReadBadge ? 'bottom-1.5 left-1.5' : 'top-1.5 left-1.5'"
+          />
 
           <!-- Top-right overlay container: lock status (above) + series position (below) -->
           <div class="absolute top-1.5 right-1.5 z-10 flex flex-col items-end gap-1 pointer-events-none">
