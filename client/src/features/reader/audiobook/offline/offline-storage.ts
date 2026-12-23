@@ -112,14 +112,24 @@ function cardFromDetail(detail: BookDetail, manifest: AudiobookManifest): BookCa
 }
 
 async function putCachedResponse(cache: Cache, requestUrl: string, response: Response): Promise<number> {
-  const clone = response.clone()
-  const buffer = await clone.arrayBuffer()
   const headers = new Headers(response.headers)
-  if (!headers.has('Content-Length')) headers.set('Content-Length', String(buffer.byteLength))
   if (!headers.has('Accept-Ranges')) headers.set('Accept-Ranges', 'bytes')
   headers.set('Cache-Control', 'private, max-age=31536000, immutable')
-  await cache.put(requestUrl, new Response(buffer, { status: 200, statusText: 'OK', headers }))
-  return buffer.byteLength
+
+  const lengthHeader = headers.get('Content-Length')
+  const knownLength = lengthHeader != null && Number.isFinite(Number(lengthHeader)) ? Number(lengthHeader) : null
+
+  // Prefer streaming the body when Content-Length is already known so large .m4b files
+  // are not buffered into an ArrayBuffer in the download path.
+  if (knownLength != null && response.body) {
+    await cache.put(requestUrl, new Response(response.body, { status: 200, statusText: 'OK', headers }))
+    return knownLength
+  }
+
+  const blob = await response.blob()
+  if (!headers.has('Content-Length')) headers.set('Content-Length', String(blob.size))
+  await cache.put(requestUrl, new Response(blob, { status: 200, statusText: 'OK', headers }))
+  return blob.size
 }
 
 async function downloadAsset(cache: Cache, bookId: number, assetId: string, signal: AbortSignal): Promise<number> {
@@ -145,8 +155,11 @@ async function removeCachedBook(bookId: number, assetIds: string[]): Promise<voi
   await Promise.all(assetIds.map((assetId) => cache.delete(audiobookAssetCacheKey(bookId, assetId))))
 }
 
-export async function getOfflineRecord(bookId: number): Promise<OfflineAudiobookRecord | undefined> {
-  return getOfflineBook(bookId)
+export async function getOfflineRecord(bookId: number, userId?: number | null): Promise<OfflineAudiobookRecord | undefined> {
+  const record = await getOfflineBook(bookId)
+  if (!record) return undefined
+  if (userId != null && record.userId !== userId) return undefined
+  return record
 }
 
 export async function listDeviceOfflineBooks(userId: number): Promise<OfflineAudiobookRecord[]> {
@@ -166,9 +179,14 @@ export async function getOfflineStorageSummary(userId: number): Promise<OfflineA
   }
 }
 
-export async function hasReadyOfflineCopy(bookId: number): Promise<boolean> {
-  const record = await getOfflineBook(bookId)
+export async function hasReadyOfflineCopy(bookId: number, userId?: number | null): Promise<boolean> {
+  const record = await getOfflineRecord(bookId, userId)
   return record?.status === 'ready'
+}
+
+async function clearPartialDownloadArtifacts(bookId: number, existing: OfflineAudiobookRecord): Promise<void> {
+  const assetIds = existing.manifest.assets.map((asset) => asset.assetId)
+  await removeCachedBook(bookId, assetIds)
 }
 
 export async function cancelOfflineDownload(bookId: number): Promise<void> {
@@ -180,9 +198,13 @@ export async function cancelOfflineDownload(bookId: number): Promise<void> {
   if (!existing) return
   if (existing.status === 'ready') return
 
+  await clearPartialDownloadArtifacts(bookId, existing)
+
   const updated: OfflineAudiobookRecord = {
     ...existing,
     status: 'cancelled',
+    progress: 0,
+    bytesDownloaded: 0,
     errorMessage: null,
     updatedAt: nowIso(),
   }
@@ -190,8 +212,8 @@ export async function cancelOfflineDownload(bookId: number): Promise<void> {
   emit({
     bookId,
     status: 'cancelled',
-    progress: updated.progress,
-    bytesDownloaded: updated.bytesDownloaded,
+    progress: 0,
+    bytesDownloaded: 0,
     bytesTotal: updated.bytesTotal,
   })
 }
@@ -328,10 +350,14 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
     })
     return record
   } catch (error) {
+    await clearPartialDownloadArtifacts(bookId, record)
+
     if (controller.signal.aborted || (error instanceof OfflineStorageError && error.code === 'cancelled')) {
       const cancelled: OfflineAudiobookRecord = {
         ...record,
         status: 'cancelled',
+        progress: 0,
+        bytesDownloaded: 0,
         errorMessage: null,
         updatedAt: nowIso(),
       }
@@ -339,8 +365,8 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
       emit({
         bookId,
         status: 'cancelled',
-        progress: cancelled.progress,
-        bytesDownloaded: cancelled.bytesDownloaded,
+        progress: 0,
+        bytesDownloaded: 0,
         bytesTotal: cancelled.bytesTotal,
       })
       throw new OfflineStorageError('cancelled', 'Download cancelled')
@@ -357,6 +383,8 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
     const failed: OfflineAudiobookRecord = {
       ...record,
       status: 'error',
+      progress: 0,
+      bytesDownloaded: 0,
       errorMessage: message,
       updatedAt: nowIso(),
     }
@@ -364,8 +392,8 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
     emit({
       bookId,
       status: 'error',
-      progress: failed.progress,
-      bytesDownloaded: failed.bytesDownloaded,
+      progress: 0,
+      bytesDownloaded: 0,
       bytesTotal: failed.bytesTotal,
       errorMessage: message,
     })

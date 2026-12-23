@@ -405,10 +405,21 @@ async function reloadStaleManifest() {
   }
 }
 
+function leaveOfflinePlaybackForStreaming() {
+  playbackSource.value = 'streaming'
+  const currentDetail = detail.value
+  if (currentDetail?.coverSource) {
+    coverSrc.value = coverUrl(currentDetail.id, 'cover', currentDetail.coverVersion, 'audio')
+  }
+}
+
 function initQueue(startAssetId: string, startPosition: number, files: AudioFile[], offline = false) {
   teardownQueueWatches()
   queue?.destroy()
-  queue = useAudioQueue(bookId.value!, files, onFileEnd, { offlinePlayback: offline })
+  queue = useAudioQueue(bookId.value!, files, onFileEnd, {
+    offlinePlayback: offline,
+    onLeaveOfflinePlayback: leaveOfflinePlaybackForStreaming,
+  })
   queue.goToAsset(startAssetId, startPosition)
   queue.setSpeed(settings.value?.playbackSpeed.value ?? 1)
   queue.setVolume(settings.value?.volume.value ?? 1)
@@ -761,7 +772,7 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
   listeningHistory.resetSessionMarkers()
 
   try {
-    const offlineReady = await hasReadyOfflineCopy(nextBookId)
+    const offlineReady = await hasReadyOfflineCopy(nextBookId, currentUserId.value)
     let detailRes: BookDetail | null = null
     let manifestRes: AudiobookManifest | null = null
     let usingOffline = false
@@ -782,7 +793,7 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
       usingOffline = offlineReady
     } catch (networkError) {
       if (!offlineReady) throw networkError
-      const offline = await getOfflineRecord(nextBookId)
+      const offline = await getOfflineRecord(nextBookId, currentUserId.value)
       if (!offline || offline.status !== 'ready') throw networkError
       manifestRes = offline.manifest
       detailRes = {

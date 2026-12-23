@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { refreshAccessToken } from '@/lib/api'
+import { OFFLINE_COPY_MISSING_MESSAGE } from '../offline/byte-range'
 
 export interface AudioFile {
   assetId: string
@@ -63,6 +64,11 @@ export type AudioQueueOptions = {
    * Cache Storage via the service worker and must not fail chapter changes on auth refresh.
    */
   offlinePlayback?: boolean
+  /**
+   * Called when offline playback falls back to network streaming after a cache miss / eviction
+   * while the device is online. The player should flip `playbackSource` back to streaming.
+   */
+  onLeaveOfflinePlayback?: () => void
 }
 
 export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (assetId: string) => void, options: AudioQueueOptions = {}) {
@@ -72,9 +78,20 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   const duration = ref(0)
   const loadError = ref<string | null>(null)
   let offlinePlayback = options.offlinePlayback === true
+  const onLeaveOfflinePlayback = options.onLeaveOfflinePlayback
 
   function setOfflinePlayback(enabled: boolean) {
     offlinePlayback = enabled
+  }
+
+  function leaveOfflinePlayback() {
+    if (!offlinePlayback) return
+    offlinePlayback = false
+    onLeaveOfflinePlayback?.()
+  }
+
+  function isNavigatorOnline(): boolean {
+    return typeof navigator === 'undefined' || navigator.onLine !== false
   }
 
   let pendingSeek: number | null = null
@@ -359,10 +376,16 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     }
 
     if (offlinePlayback) {
-      recoveryPending = false
-      playRequested = false
-      loadError.value = message
-      return
+      // Cache Storage can be evicted on iOS while IndexedDB still says ready. Fall back to
+      // streaming when online; otherwise surface a clear re-download / reconnect message.
+      if (isNavigatorOnline()) {
+        leaveOfflinePlayback()
+      } else {
+        recoveryPending = false
+        playRequested = false
+        loadError.value = OFFLINE_COPY_MISSING_MESSAGE
+        return
+      }
     }
 
     void Promise.resolve(refreshAccessToken())
@@ -456,13 +479,13 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     const epoch = activationEpoch
     const resumePosition = currentPosition.value
 
-    if (offlinePlayback) {
+    if (offlinePlayback && !isNavigatorOnline()) {
       recoveryPending = false
-      loadMedia(index, resumePosition, { cacheBust: Date.now(), allowAutoRecovery: true })
-      warmNextFile(index)
-      void tryPlay()
+      loadError.value = OFFLINE_COPY_MISSING_MESSAGE
       return
     }
+
+    if (offlinePlayback) leaveOfflinePlayback()
 
     void Promise.resolve(refreshAccessToken())
       .catch(() => undefined)

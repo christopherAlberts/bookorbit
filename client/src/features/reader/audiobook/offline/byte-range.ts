@@ -1,6 +1,9 @@
 /**
  * Parse and serve HTTP byte-range responses from a full cached body.
  * Used by the service worker (and unit tests) so HTMLAudioElement can seek offline.
+ *
+ * Prefer Blob.slice over ArrayBuffer so large .m4b files are not copied into the JS
+ * heap on every Range seek (mobile Service Worker OOM risk).
  */
 
 export interface ParsedByteRange {
@@ -59,11 +62,12 @@ export function contentRangeHeader(start: number, end: number, size: number): st
 /**
  * Build a Response for a cached full body, honoring Range when present.
  * Returns 206 Partial Content for valid ranges, 416 when unsatisfiable, or 200 for full body.
+ * Uses Blob.slice so large audiobooks are not loaded into an ArrayBuffer on every seek.
  */
 export async function responseFromCachedBody(request: Request, cached: Response): Promise<Response> {
+  const blob = await cached.blob()
   const sizeHeader = cached.headers.get('Content-Length')
-  const buffer = await cached.arrayBuffer()
-  const size = sizeHeader != null && Number.isFinite(Number(sizeHeader)) ? Number(sizeHeader) : buffer.byteLength
+  const size = sizeHeader != null && Number.isFinite(Number(sizeHeader)) ? Number(sizeHeader) : blob.size
 
   const headers = new Headers()
   const contentType = cached.headers.get('Content-Type')
@@ -79,13 +83,13 @@ export async function responseFromCachedBody(request: Request, cached: Response)
   const rangeHeader = request.headers.get('Range')
   if (!rangeHeader) {
     headers.set('Content-Length', String(size))
-    return new Response(buffer, { status: 200, headers })
+    return new Response(blob, { status: 200, headers })
   }
 
   const parsed = parseByteRange(rangeHeader, size)
   if (parsed.kind === 'invalid') {
     headers.set('Content-Length', String(size))
-    return new Response(buffer, { status: 200, headers })
+    return new Response(blob, { status: 200, headers })
   }
   if (parsed.kind === 'unsatisfiable') {
     headers.set('Content-Range', `bytes */${size}`)
@@ -93,7 +97,7 @@ export async function responseFromCachedBody(request: Request, cached: Response)
   }
 
   const { start, end } = parsed.range
-  const slice = buffer.slice(start, end + 1)
+  const slice = blob.slice(start, end + 1)
   headers.set('Content-Range', contentRangeHeader(start, end, size))
   headers.set('Content-Length', String(end - start + 1))
   return new Response(slice, { status: 206, headers })
@@ -109,12 +113,29 @@ export function isAudiobookAssetContentUrl(url: string | URL): boolean {
   }
 }
 
+/** Match offline cover URLs stored with the `?offline=1` cache key. */
+export function isOfflineCoverUrl(url: string | URL): boolean {
+  try {
+    const parsed = typeof url === 'string' ? new URL(url, 'http://local.invalid') : url
+    if (!/\/api\/v1\/books\/\d+\/cover\/?$/.test(parsed.pathname)) return false
+    return parsed.searchParams.get('offline') === '1'
+  } catch {
+    return false
+  }
+}
+
+/** Stable Cache Storage key for an asset (pathname only; recovery query is stripped by the SW). */
 export function audiobookAssetCacheKey(bookId: number, assetId: string): string {
   return `/api/v1/audiobooks/${bookId}/assets/${assetId}/content`
 }
 
+/** Stable Cache Storage key for a cover; keep `?offline=1` so the SW can match it. */
 export function audiobookCoverCacheKey(bookId: number): string {
   return `/api/v1/books/${bookId}/cover?offline=1`
 }
 
 export const OFFLINE_AUDIOBOOK_CACHE_NAME = 'bookorbit-audiobook-offline-v1'
+
+/** Clear message when Cache Storage was evicted but IndexedDB still says ready. */
+export const OFFLINE_COPY_MISSING_MESSAGE =
+  'Offline copy is missing from this device. Re-download the audiobook or stream online when you reconnect.'

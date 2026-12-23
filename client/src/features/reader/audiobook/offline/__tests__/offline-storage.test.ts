@@ -148,9 +148,10 @@ describe('offline-storage', () => {
     expect(lastPut).toMatchObject({ bookId: 42, userId: 7, status: 'ready', passwordProtected: false })
   })
 
-  it('marks a partial download as cancelled when cancelOfflineDownload runs', async () => {
+  it('marks a partial download as cancelled when cancelOfflineDownload runs and clears cached blobs', async () => {
     db.getOfflineBook.mockResolvedValue({
       bookId: 42,
+      userId: 7,
       status: 'downloading',
       progress: 10,
       bytesDownloaded: 4,
@@ -163,7 +164,49 @@ describe('offline-storage', () => {
     const { cancelOfflineDownload } = await import('../offline-storage')
     await cancelOfflineDownload(42)
 
-    expect(db.putOfflineBook).toHaveBeenCalledWith(expect.objectContaining({ bookId: 42, status: 'cancelled', errorMessage: null }))
+    expect(cacheStore.delete).toHaveBeenCalled()
+    expect(db.putOfflineBook).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: 42, status: 'cancelled', errorMessage: null, progress: 0, bytesDownloaded: 0 }),
+    )
+  })
+
+  it('clears cached blobs and resets bytesDownloaded when a download fails', async () => {
+    apiMock.mockImplementation(async () => {
+      throw new Error('network down')
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+
+    const { saveAudiobookOffline, OfflineStorageError } = await import('../offline-storage')
+    await expect(
+      saveAudiobookOffline({
+        userId: 7,
+        detail: detail(),
+        manifest: manifest(),
+        passwordProtected: false,
+      }),
+    ).rejects.toBeInstanceOf(OfflineStorageError)
+
+    expect(cacheStore.delete).toHaveBeenCalled()
+    const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0] as { status: string; bytesDownloaded: number; progress: number }
+    expect(lastPut.status).toBe('error')
+    expect(lastPut.bytesDownloaded).toBe(0)
+    expect(lastPut.progress).toBe(0)
+  })
+
+  it('does not treat another user offline copy as ready for the current user', async () => {
+    db.getOfflineBook.mockResolvedValue({
+      bookId: 42,
+      userId: 99,
+      status: 'ready',
+      bytesDownloaded: 8,
+      manifest: manifest(),
+    })
+
+    const { hasReadyOfflineCopy, getOfflineRecord } = await import('../offline-storage')
+    await expect(hasReadyOfflineCopy(42, 7)).resolves.toBe(false)
+    await expect(getOfflineRecord(42, 7)).resolves.toBeUndefined()
+    await expect(hasReadyOfflineCopy(42, 99)).resolves.toBe(true)
+    await expect(getOfflineRecord(42, 99)).resolves.toMatchObject({ bookId: 42, userId: 99 })
   })
 
   it('removes metadata and cached parts for a book', async () => {
@@ -182,7 +225,7 @@ describe('offline-storage', () => {
     expect(cacheStore.delete).toHaveBeenCalled()
   })
 
-  it('surfaces quota errors clearly', async () => {
+  it('surfaces quota errors clearly and clears partial blobs', async () => {
     apiMock.mockImplementation(async () => {
       const error = new Error('quota')
       error.name = 'QuotaExceededError'
@@ -200,9 +243,44 @@ describe('offline-storage', () => {
       }),
     ).rejects.toBeInstanceOf(OfflineStorageError)
 
-    const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0] as { status: string; errorMessage: string | null }
+    expect(cacheStore.delete).toHaveBeenCalled()
+    const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0] as {
+      status: string
+      errorMessage: string | null
+      bytesDownloaded: number
+    }
     expect(lastPut.status).toBe('error')
     expect(String(lastPut.errorMessage)).toMatch(/storage/i)
+    expect(lastPut.bytesDownloaded).toBe(0)
+  })
+
+  it('stores responses via blob/stream without arrayBuffer', async () => {
+    const arrayBufferSpy = vi.spyOn(Response.prototype, 'arrayBuffer')
+    apiMock.mockImplementation(async (url: string) => {
+      if (String(url).includes('/content')) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '4' },
+        })
+      }
+      if (String(url).includes('/cover')) {
+        return new Response(new Uint8Array([9]), { status: 200, headers: { 'Content-Type': 'image/jpeg', 'Content-Length': '1' } })
+      }
+      return new Response(null, { status: 404 })
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+
+    const { saveAudiobookOffline } = await import('../offline-storage')
+    await saveAudiobookOffline({
+      userId: 7,
+      detail: detail(),
+      manifest: manifest(),
+      passwordProtected: false,
+    })
+
+    expect(arrayBufferSpy).not.toHaveBeenCalled()
+    expect(cacheStore.put).toHaveBeenCalled()
+    arrayBufferSpy.mockRestore()
   })
 
   it('summarizes per-device offline storage used', async () => {

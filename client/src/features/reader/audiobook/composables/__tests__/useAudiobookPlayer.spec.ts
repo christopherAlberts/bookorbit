@@ -125,8 +125,8 @@ vi.mock('@/features/auth/composables/useAuth', async () => {
   }
 })
 vi.mock('../../offline/offline-storage', () => ({
-  hasReadyOfflineCopy: vi.fn<(bookId: number) => Promise<boolean>>().mockResolvedValue(false),
-  getOfflineRecord: vi.fn<(bookId: number) => Promise<undefined>>().mockResolvedValue(undefined),
+  hasReadyOfflineCopy: vi.fn<(bookId: number, userId?: number | null) => Promise<boolean>>().mockResolvedValue(false),
+  getOfflineRecord: vi.fn<(bookId: number, userId?: number | null) => Promise<undefined>>().mockResolvedValue(undefined),
 }))
 vi.mock('../useAudioSettings', () => ({
   useAudioSettings: () => ({

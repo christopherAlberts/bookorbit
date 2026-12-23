@@ -7575,7 +7575,8 @@
       "removeFailed": "Could not remove the offline copy",
       "saveFailed": "Could not save this audiobook offline",
       "quotaError": "Not enough browser storage to save this audiobook offline",
-      "deviceStorageUsed": "Offline audiobooks on this device: {size}"
+      "deviceStorageUsed": "Offline audiobooks on this device: {size}",
+      "cacheMissing": "Offline copy is missing from this device. Re-download the audiobook or stream online when you reconnect."
     },
     "sort": {
       "moveUp": "Move up",
