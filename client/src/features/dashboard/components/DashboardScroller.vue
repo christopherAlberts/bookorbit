@@ -9,6 +9,7 @@ import {
   BookmarkPlus,
   ChevronLeft,
   ChevronRight,
+  HardDriveDownload,
   Headphones,
   ListOrdered,
   RefreshCw,
@@ -66,6 +67,7 @@ const typeIcon = computed(() => {
   if (props.type === 'continue-reading') return BookMarked
   if (props.type === 'continue-listening') return Headphones
   if (props.type === 'completed') return BookCheck
+  if (props.type === 'downloaded-audiobooks') return HardDriveDownload
   if (props.type === 'want-to-read') return BookmarkPlus
   if (props.type === 'up-next-in-series') return ListOrdered
   if (props.type === 'recently-added') return Sparkles
@@ -77,7 +79,9 @@ const SKELETONS_PER_BAND = 8
 const skeletonBands = computed(() => Array.from({ length: shelfRows.value }, () => Array.from({ length: SKELETONS_PER_BAND })))
 const PORTRAIT_COVER_WIDTH_CLASS = 'w-[120px]'
 const SQUARE_COVER_WIDTH_CLASS = 'w-[150px]'
-const shelfMediaKind = computed<ConcreteBookMediaKind | null>(() => (props.type === 'continue-listening' ? 'audiobook' : null))
+const shelfMediaKind = computed<ConcreteBookMediaKind | null>(() =>
+  props.type === 'continue-listening' || props.type === 'downloaded-audiobooks' ? 'audiobook' : null,
+)
 
 // 'move-to-library' is part of the shared card contract; this view does not
 // opt in, so it never fires here.
@@ -192,6 +196,7 @@ function coverAnimationDelay(index: number): string {
         <template v-if="type === 'continue-reading'">{{ t('dashboard.scroller.empty.continueReading') }}</template>
         <template v-else-if="type === 'continue-listening'">{{ t('dashboard.scroller.empty.continueListening') }}</template>
         <template v-else-if="type === 'completed'">{{ t('dashboard.scroller.empty.completed') }}</template>
+        <template v-else-if="type === 'downloaded-audiobooks'">{{ t('dashboard.scroller.empty.downloadedAudiobooks') }}</template>
         <template v-else-if="type === 'want-to-read'">{{ t('dashboard.scroller.empty.wantToRead') }}</template>
         <template v-else-if="type === 'up-next-in-series'">{{ t('dashboard.scroller.empty.upNextInSeries') }}</template>
         <template v-else-if="type === 'recently-added'">{{ t('dashboard.scroller.empty.recentlyAdded') }}</template>

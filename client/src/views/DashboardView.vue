@@ -100,6 +100,11 @@ function handleScrollToCompleted() {
   shelf?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
+function handleScrollToDownloadedAudiobooks() {
+  const shelf = document.querySelector<HTMLElement>('[data-dashboard-shelf="downloaded-audiobooks"]')
+  shelf?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 onMounted(() => {
   void fetchLibraries()
   void fetchSmartScopes()
@@ -167,7 +172,12 @@ onUnmounted(() => {
         </div>
         <DashboardWelcome v-else-if="libraryState === 'empty'" :can-create="hasPermission('manage_libraries')" />
         <template v-else>
-          <DashboardWidgetRow :key="`widgets-${dashboardRevision}`" class="animate-fade-up" @scroll-to-completed="handleScrollToCompleted" />
+          <DashboardWidgetRow
+            :key="`widgets-${dashboardRevision}`"
+            class="animate-fade-up"
+            @scroll-to-completed="handleScrollToCompleted"
+            @scroll-to-downloaded-audiobooks="handleScrollToDownloadedAudiobooks"
+          />
           <div v-if="enabledScrollers.length > 0" :class="shelfLayoutClass">
             <template v-for="(shelf, index) in shelves" :key="`${dashboardRevision}-${shelf.key}`">
               <FromHardcoverShelf

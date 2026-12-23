@@ -24,6 +24,7 @@ const {
   absolutePositionSeconds,
   skipBackSeconds,
   skipForwardSeconds,
+  playbackSource,
   togglePlay,
   skipBack,
   skipForward,
@@ -44,10 +45,15 @@ const containerPositionClass = computed(() =>
   isReaderFooterVisible.value ? 'bottom-[calc(1rem+2.5rem)] sm:bottom-[calc(1rem+2.75rem)]' : 'bottom-4',
 )
 
+const sourceLabel = computed(() =>
+  playbackSource.value === 'offline' ? t('reader.audiobook.playbackSource.offlineShort') : t('reader.audiobook.playbackSource.streamingShort'),
+)
+
 const metaLine = computed(() => {
   const time = formatTime(absolutePositionSeconds.value)
-  if (currentChapterTitle.value) return `${currentChapterTitle.value} · ${time}`
-  return time
+  const source = sourceLabel.value
+  if (currentChapterTitle.value) return `${currentChapterTitle.value} · ${time} · ${source}`
+  return `${time} · ${source}`
 })
 
 const skipBackLabel = computed(() => t('reader.audiobook.skipBack'))

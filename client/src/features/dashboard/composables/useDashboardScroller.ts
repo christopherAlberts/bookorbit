@@ -71,6 +71,20 @@ function requestScroller(type: ScrollerType, limit: number, smartScopeId?: numbe
   })
 }
 
+async function loadDownloadedAudiobooks(limit: number): Promise<BookCard[]> {
+  const { useAuth } = await import('@/features/auth/composables/useAuth')
+  const { listDeviceReadyOfflineBooks } = await import('@/features/reader/audiobook/offline/offline-storage')
+  const { user } = useAuth()
+  const userId = user.value?.id
+  if (userId == null) return []
+  const records = await listDeviceReadyOfflineBooks(userId)
+  // Match server dashboard shelves: never surface password-protected libraries here.
+  return records
+    .filter((record) => !record.passwordProtected)
+    .slice(0, limit)
+    .map((record) => record.card)
+}
+
 export function useDashboardScroller(type: ScrollerType, limit = 20, smartScopeId?: number) {
   const books = ref<BookCard[]>([])
   const loading = ref(true)
@@ -80,6 +94,11 @@ export function useDashboardScroller(type: ScrollerType, limit = 20, smartScopeI
     loading.value = true
     error.value = false
     try {
+      if (type === 'downloaded-audiobooks') {
+        books.value = await loadDownloadedAudiobooks(limit)
+        error.value = false
+        return
+      }
       const result = await requestScroller(type, limit, smartScopeId)
       books.value = result.books
       error.value = result.failed

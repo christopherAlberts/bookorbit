@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  HardDriveDownload,
   History,
   Maximize,
   Minimize,
@@ -26,6 +27,7 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  Wifi,
   X,
 } from '@lucide/vue'
 import type { AudiobookListeningHistoryEntry, AudiobookManifestChapter } from '@bookorbit/types'
@@ -66,6 +68,7 @@ const {
   sleepAtChapterEnd,
   sleepTimerActive,
   settings,
+  playbackSource,
   coverSrc: playerCoverSrc,
   title: playerTitle,
   attachFullPlayer,
@@ -524,6 +527,13 @@ onUnmounted(() => {
             <p class="text-sm font-semibold truncate">{{ displayTitle }}</p>
             <p v-if="manifest?.book.narrators.length" class="text-xs text-white/55 truncate">
               {{ manifest.book.narrators.join(', ') }}
+            </p>
+            <p data-testid="audiobook-playback-source" class="mt-0.5 inline-flex items-center gap-1 text-[11px] text-white/50">
+              <HardDriveDownload v-if="playbackSource === 'offline'" class="size-3" aria-hidden="true" />
+              <Wifi v-else class="size-3" aria-hidden="true" />
+              <span>{{
+                playbackSource === 'offline' ? t('reader.audiobook.playbackSource.offline') : t('reader.audiobook.playbackSource.streaming')
+              }}</span>
             </p>
           </div>
           <div v-if="props.peekMode" class="flex h-8 items-center gap-1 rounded-md border border-white/20 bg-white/10 px-1.5 text-white">

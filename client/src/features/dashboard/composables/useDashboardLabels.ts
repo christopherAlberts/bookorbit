@@ -22,6 +22,7 @@ const WIDGET_NAME_KEYS: Record<WidgetType, WidgetNameKey> = {
   'year-projection': 'yearProjection',
   'long-wait': 'longWait',
   completed: 'completed',
+  'downloaded-audiobooks': 'downloadedAudiobooks',
 }
 
 const SHELF_NAME_KEYS: Record<ScrollerType, ShelfNameKey> = {
@@ -29,6 +30,7 @@ const SHELF_NAME_KEYS: Record<ScrollerType, ShelfNameKey> = {
   'continue-reading': 'continueReading',
   'continue-listening': 'continueListening',
   completed: 'completed',
+  'downloaded-audiobooks': 'downloadedAudiobooks',
   'want-to-read': 'wantToRead',
   'up-next-in-series': 'upNextInSeries',
   random: 'random',

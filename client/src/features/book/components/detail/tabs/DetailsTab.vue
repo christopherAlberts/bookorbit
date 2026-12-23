@@ -64,6 +64,7 @@ import type {
 } from '@bookorbit/types'
 import { STATUS_ICONS, STATUS_COLORS, useBookStatus } from '@/features/book/composables/useBookStatus'
 import BookDownloadButton from '@/features/book/components/BookDownloadButton.vue'
+import SaveOfflineAudiobookButton from '@/features/book/components/SaveOfflineAudiobookButton.vue'
 import DiscoverRow from '@/features/book/components/detail/DiscoverRow.vue'
 import BookCoverArtwork from '@/features/book/components/BookCoverArtwork.vue'
 import BookCoverLightbox from '@/features/book/components/BookCoverLightbox.vue'
@@ -1794,6 +1795,8 @@ watch(
               </PopoverContent>
             </Popover>
           </div>
+
+          <SaveOfflineAudiobookButton class="mt-2" :book="book" />
         </div>
 
         <KoreaderResetHoldNotice v-if="resetHeldDevices.length > 0" class="mt-2" :held="resetHeldDevices" :release="releaseResetHold" />

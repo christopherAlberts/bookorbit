@@ -173,6 +173,7 @@ describe('DashboardScroller', () => {
   it.each([
     ['continue-listening', 'No audiobooks in progress yet. Start listening to one to see it here.'],
     ['completed', 'No completed books yet. Finish a book or audiobook to see it here.'],
+    ['downloaded-audiobooks', 'No audiobooks saved offline on this device yet.'],
     ['want-to-read', 'No books marked want to read yet.'],
   ] as const)('renders empty-state copy for %s', (type, copy) => {
     const wrapper = mountScroller({ type })

@@ -18,8 +18,9 @@ import LongWaitWidget from './widgets/LongWaitWidget.vue'
 import DiversityScoreWidget from './widgets/DiversityScoreWidget.vue'
 import ReadingRhythmWidget from './widgets/ReadingRhythmWidget.vue'
 import CompletedCountWidget from './widgets/CompletedCountWidget.vue'
+import DownloadedAudiobooksWidget from './widgets/DownloadedAudiobooksWidget.vue'
 
-const emit = defineEmits<{ 'scroll-to-completed': [] }>()
+const emit = defineEmits<{ 'scroll-to-completed': []; 'scroll-to-downloaded-audiobooks': [] }>()
 
 const { widgets, enabledWidgets, saveWidgets } = useDashboardWidgets()
 
@@ -58,6 +59,7 @@ const widgetComponents: Record<WidgetType, Component> = {
   'diversity-score': DiversityScoreWidget,
   'reading-rhythm': ReadingRhythmWidget,
   completed: CompletedCountWidget,
+  'downloaded-audiobooks': DownloadedAudiobooksWidget,
 }
 
 type DashboardWidgetSize = '1x1' | '1x1.5'
@@ -76,10 +78,12 @@ const widgetLayout: Record<WidgetType, { size: DashboardWidgetSize }> = {
   'diversity-score': { size: '1x1' },
   'reading-rhythm': { size: '1x1.5' },
   completed: { size: '1x1' },
+  'downloaded-audiobooks': { size: '1x1' },
 }
 
 function handleWidgetScrollToShelf(type: WidgetType) {
   if (type === 'completed') emit('scroll-to-completed')
+  if (type === 'downloaded-audiobooks') emit('scroll-to-downloaded-audiobooks')
 }
 
 const widgetSizeClass: Record<DashboardWidgetSize, string> = {

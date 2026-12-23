@@ -97,6 +97,9 @@ export default defineConfig({
         // Lucide icon files and non-English catalogs are fetched on demand and cached at runtime
         // below; precaching them would download every icon and every language on install.
         globIgnores: ['**/assets/foliate/**', '**/assets/lucide/**', '**/assets/locale-catalog-*.js'],
+        // Offline audiobook Range (206) helper: serves cached parts without auth when present.
+        // Keep this ahead of Workbox routes so downloaded assets win over the network.
+        importScripts: ['audiobook-offline-sw.js'],
         // Keep the offline shell at a separate path. Workbox maps '/' and its query variants to
         // precached index.html before the NetworkFirst route can contact the auth proxy.
         manifestTransforms: [

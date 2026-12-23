@@ -5,6 +5,7 @@ export const SCROLLER_TYPE = {
   CONTINUE_READING: "continue-reading",
   CONTINUE_LISTENING: "continue-listening",
   COMPLETED: "completed",
+  DOWNLOADED_AUDIOBOOKS: "downloaded-audiobooks",
   WANT_TO_READ: "want-to-read",
   UP_NEXT_IN_SERIES: "up-next-in-series",
   RANDOM: "random",
@@ -115,6 +116,7 @@ export const WIDGET_TYPE = {
   YEAR_PROJECTION: "year-projection",
   LONG_WAIT: "long-wait",
   COMPLETED: "completed",
+  DOWNLOADED_AUDIOBOOKS: "downloaded-audiobooks",
 } as const;
 
 export type WidgetType = (typeof WIDGET_TYPE)[keyof typeof WIDGET_TYPE];
@@ -288,6 +290,15 @@ export interface ReadingRhythmWidgetData {
   totalDays: number;
 }
 
+/**
+ * Client-only widget: the server returns zeros when asked via the batch route.
+ * The dashboard widget reads per-device IndexedDB / Cache Storage instead.
+ */
+export interface DownloadedAudiobooksWidgetData {
+  count: number;
+  bytesUsed: number;
+}
+
 /** Maps each widget to the payload its endpoint returns, so the batch stays type-safe per widget. */
 export interface WidgetDataByType {
   "reading-streak": ReadingStreakWidgetData;
@@ -303,6 +314,7 @@ export interface WidgetDataByType {
   "year-projection": YearProjectionWidgetData;
   "long-wait": LongWaitWidgetData | null;
   completed: DashboardCompletedCountResponse;
+  "downloaded-audiobooks": DownloadedAudiobooksWidgetData;
 }
 
 export const DASHBOARD_WIDGET_BATCH_MAX = WIDGET_TYPES.length;

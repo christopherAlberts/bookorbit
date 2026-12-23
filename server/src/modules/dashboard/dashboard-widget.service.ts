@@ -471,6 +471,8 @@ export class DashboardWidgetService implements OnModuleInit, OnModuleDestroy {
     'diversity-score': (user) => this.getDiversityScore(user),
     'reading-rhythm': (user) => this.getReadingRhythm(user),
     completed: (user) => this.getCompletedCount(user),
+    // Client-only: downloads live in per-device browser storage. Stub keeps the batch route typed.
+    'downloaded-audiobooks': () => Promise.resolve({ count: 0, bytesUsed: 0 }),
   };
 
   /**

@@ -298,7 +298,7 @@ describe('DashboardSettingsSheet', () => {
     expect(wrapper.text()).toContain(en.dashboard.settings.libraryScope.required)
   })
 
-  it('includes continue-listening, completed, and want-to-read in the shelf selector', async () => {
+  it('includes continue-listening, completed, downloaded-audiobooks, from-hardcover, and want-to-read in the shelf selector', async () => {
     const wrapper = await openSheet()
     await openShelvesTab(wrapper)
 
@@ -306,6 +306,8 @@ describe('DashboardSettingsSheet', () => {
 
     expect(optionLabels).toContain(en.dashboard.settings.shelfNames.continueListening)
     expect(optionLabels).toContain(en.dashboard.settings.shelfNames.completed)
+    expect(optionLabels).toContain(en.dashboard.settings.shelfNames.downloadedAudiobooks)
+    expect(optionLabels).toContain(en.dashboard.settings.shelfNames.fromHardcover)
     expect(optionLabels).toContain(en.dashboard.settings.shelfNames.wantToRead)
   })
 
@@ -393,7 +395,7 @@ describe('DashboardSettingsSheet', () => {
     await saveButton?.trigger('click')
 
     expect(storedRows()[0]).toBe(2)
-    expect(storedRows().slice(1)).toEqual([1, 1, 1, 1, 1, 1, 1])
+    expect(storedRows().slice(1)).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
   })
 
   it('discards a row change when the sheet is cancelled and reopened', async () => {
@@ -427,6 +429,7 @@ describe('DashboardSettingsSheet', () => {
       en.dashboard.settings.widgetNames.yearProjection,
       en.dashboard.settings.widgetNames.longWait,
       en.dashboard.settings.widgetNames.completed,
+      en.dashboard.settings.widgetNames.downloadedAudiobooks,
     ])
   })
 
@@ -453,6 +456,7 @@ describe('DashboardSettingsSheet', () => {
       PT_WIDGET_NAMES.yearProjection,
       PT_WIDGET_NAMES.longWait,
       PT_WIDGET_NAMES.completed,
+      PT_WIDGET_NAMES.downloadedAudiobooks,
     ])
 
     // Only meaningful for names Portuguese actually translates. A name that falls
