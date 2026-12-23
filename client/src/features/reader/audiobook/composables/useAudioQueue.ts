@@ -21,6 +21,8 @@ const EOF_NEAR_END_SECONDS = 2.5
 const TOKEN_REFRESH_LEAD_SECONDS = 45
 /** Consecutive near-EOF position samples before advancing without a native `ended` event. */
 const EOF_STALL_SAMPLES = 3
+/** HTMLMediaElement.HAVE_CURRENT_DATA: enough to play the current position. */
+const HAVE_CURRENT_DATA = 2
 
 function serveUrl(bookId: number, assetId: string, cacheBust?: number): string {
   const base = `/api/v1/audiobooks/${bookId}/assets/${assetId}/content`
@@ -41,6 +43,11 @@ export function howlerFormat(bookFormat: string): string {
 function assetIdFromSrc(src: string): string | null {
   const match = /\/assets\/([^/?#]+)\/content/.exec(src)
   return match?.[1] ?? null
+}
+
+function isAbortError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === 'AbortError') return true
+  return typeof err === 'object' && err != null && (err as { name?: string }).name === 'AbortError'
 }
 
 /**
@@ -73,11 +80,16 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   let nearEndRefreshStartedForAsset: string | null = null
   let eofStallSamples = 0
   let eofStallLastPos = -1
-  /** Count of stale `pause` events to ignore after `ended` (browser fires pause after ended). */
-  let ignorePauseEvents = 0
+  /**
+   * True while finishCurrentFile / activateIndex swaps src after `ended`.
+   * Suppresses the browser's post-ended `pause` (and activateIndex's pause) without a magic
+   * counter that can swallow a later real user Pause tap.
+   */
+  let transitioningAsset = false
 
   const audio = new Audio()
   audio.preload = 'metadata'
+  audio.defaultPlaybackRate = playbackRate
   audio.playbackRate = playbackRate
   audio.volume = playbackVolume
 
@@ -94,6 +106,16 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   function clearPendingSeek() {
     pendingSeek = null
     pendingSeekSetAt = 0
+  }
+
+  function applyPlaybackSettings() {
+    audio.defaultPlaybackRate = playbackRate
+    audio.playbackRate = playbackRate
+    audio.volume = playbackVolume
+  }
+
+  function clearTransitioningAsset() {
+    transitioningAsset = false
   }
 
   function durationCandidates(index = currentIndex.value): number[] {
@@ -128,9 +150,8 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     if (!assetId || endHandledForAsset === assetId) return
     endHandledForAsset = assetId
     eofStallSamples = 0
-    // Real browsers emit `pause` after `ended`, and activateIndex also pauses the element before
-    // swapping src. Both must not clear isPlaying after onFileEnd has already called play().
-    ignorePauseEvents += 2
+    // Suppress pause events from ended + activateIndex's pause until the next play/error/pause API.
+    transitioningAsset = true
     playRequested = false
     isPlaying.value = false
     onFileEnd(assetId)
@@ -147,7 +168,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   }
 
   function maybeAdvanceFromEofWatchdog(positionSeconds: number) {
-    if (!playRequested || recoveryPending || destroyed) return
+    if (!playRequested || recoveryPending || destroyed || transitioningAsset) return
     if (currentIndex.value >= files.length - 1) return
 
     if (audio.ended || (isAtEof(positionSeconds) && audio.paused)) {
@@ -156,6 +177,16 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     }
 
     if (!isNearEof(positionSeconds)) {
+      eofStallSamples = 0
+      eofStallLastPos = -1
+      return
+    }
+
+    // Do not treat a network buffer stall (waiting / HAVE_METADATA only) as EOF.
+    // Only count samples when we have current data and are not mid-seek, or when the
+    // element has already paused/ended at the boundary.
+    const canTrustStallSample = !audio.seeking && (audio.readyState >= HAVE_CURRENT_DATA || audio.paused || audio.ended)
+    if (!canTrustStallSample) {
       eofStallSamples = 0
       eofStallLastPos = -1
       return
@@ -221,14 +252,25 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     playRequested = true
     isPlaying.value = true
     loadError.value = null
+    // Defer clearing: browsers (and our ended→pause mock) may still deliver the post-ended
+    // `pause` in this same turn after play() has already run for the next part.
+    queueMicrotask(() => {
+      if (!destroyed && playRequested) clearTransitioningAsset()
+    })
   }
 
   function onPause() {
-    if (ignorePauseEvents > 0) {
-      ignorePauseEvents--
+    if (destroyed) return
+    // Post-ended / src-swap pauses must not clear playRequested or isPlaying mid-advance.
+    if (transitioningAsset || audio.ended || recoveryPending) return
+    // Some browsers emit a transient pause while seeking; keep playRequested so canplay resumes.
+    if (audio.seeking) {
+      isPlaying.value = false
       return
     }
-    if (audio.ended) return
+    // Genuine external pause (lock screen, Bluetooth, OS audio focus): stop auto-resume and
+    // prevent the EOF watchdog from advancing while the user is paused near a chapter end.
+    playRequested = false
     isPlaying.value = false
   }
 
@@ -236,6 +278,8 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     if (destroyed || files[currentIndex.value]?.assetId !== activeAssetId) return
     // A successful metadata load re-arms automatic recovery for a later cookie expiry.
     allowRecovery = true
+    // Chromium/Safari reset playbackRate to defaultPlaybackRate after src/load.
+    applyPlaybackSettings()
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       duration.value = audio.duration
     }
@@ -251,6 +295,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   }
 
   function reportPlayError(message: string) {
+    clearTransitioningAsset()
     isPlaying.value = false
     playRequested = false
     loadError.value = message
@@ -258,10 +303,13 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
 
   async function tryPlay(): Promise<void> {
     if (destroyed || !playRequested || recoveryPending) return
+    const epoch = activationEpoch
     try {
       await audio.play()
     } catch (err) {
-      if (destroyed || !playRequested) return
+      // Stale rejection after src swap / pause / newer play(), or AbortError from interruption.
+      if (destroyed || epoch !== activationEpoch || !playRequested || recoveryPending) return
+      if (isAbortError(err)) return
       const message = err instanceof Error ? err.message : 'Playback failed'
       // Autoplay / NotAllowed on a mid-queue advance: surface so the user can tap Play.
       reportPlayError(message.includes('NotAllowed') ? 'NotAllowedError' : message)
@@ -272,6 +320,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     if (destroyed || recoveryPending) return
     if (files[currentIndex.value]?.assetId !== activeAssetId) return
 
+    clearTransitioningAsset()
     isPlaying.value = false
     const message = 'Failed to load audio file'
     if (!allowRecovery || (lastRecoveryAt !== null && Date.now() - lastRecoveryAt < RECOVERY_COOLDOWN_MS)) {
@@ -335,6 +384,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     setPendingSeek(positionSeconds)
 
     if (sameAsset && !audio.error) {
+      applyPlaybackSettings()
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         duration.value = audio.duration
         applySeekToElement(positionSeconds)
@@ -343,11 +393,14 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     }
 
     audio.src = url
+    // src/load resets playbackRate to defaultPlaybackRate in Chromium/Safari; re-apply both.
+    applyPlaybackSettings()
     try {
       audio.load()
     } catch {
       // error event handles load failures
     }
+    applyPlaybackSettings()
   }
 
   function activateIndex(index: number, positionSeconds = 0) {
@@ -419,6 +472,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   }
 
   function pause() {
+    clearTransitioningAsset()
     playRequested = false
     audio.pause()
     isPlaying.value = false
@@ -483,6 +537,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
 
   function setSpeed(rate: number) {
     playbackRate = rate
+    audio.defaultPlaybackRate = rate
     audio.playbackRate = rate
   }
 
@@ -509,6 +564,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     destroyed = true
     playRequested = false
     recoveryPending = false
+    clearTransitioningAsset()
     audio.removeEventListener('ended', onNativeEnded)
     audio.removeEventListener('play', onPlay)
     audio.removeEventListener('pause', onPause)

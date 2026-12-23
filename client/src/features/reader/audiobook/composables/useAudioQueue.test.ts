@@ -8,11 +8,13 @@ const mocks = vi.hoisted(() => {
 
   class MockAudio {
     static instances = elements
-    src = ''
+    #src = ''
     currentTime = 0
     duration = Number.NaN
     paused = true
     ended = false
+    seeking = false
+    defaultPlaybackRate = 1
     playbackRate = 1
     volume = 1
     preload = 'metadata'
@@ -20,10 +22,21 @@ const mocks = vi.hoisted(() => {
     error: MediaError | null = null
     loads = 0
     plays = 0
+    playImpl: (() => Promise<void>) | null = null
     readonly listeners = new Map<string, Set<Listener>>()
 
     constructor() {
       elements.push(this)
+    }
+
+    get src() {
+      return this.#src
+    }
+
+    set src(value: string) {
+      this.#src = value
+      // Chromium/Safari reset playbackRate to defaultPlaybackRate on src assignment.
+      this.playbackRate = this.defaultPlaybackRate
     }
 
     addEventListener(type: string, listener: Listener) {
@@ -48,10 +61,12 @@ const mocks = vi.hoisted(() => {
       this.readyState = 1
       this.ended = false
       this.error = null
+      this.playbackRate = this.defaultPlaybackRate
     }
 
     play() {
       this.plays++
+      if (this.playImpl) return this.playImpl()
       this.paused = false
       this.ended = false
       this.emit('play')
@@ -64,7 +79,7 @@ const mocks = vi.hoisted(() => {
     }
 
     removeAttribute(name: string) {
-      if (name === 'src') this.src = ''
+      if (name === 'src') this.#src = ''
     }
 
     emitLoaded(durationSeconds = 600) {
@@ -675,5 +690,163 @@ describe('useAudioQueue media error recovery', () => {
     expect(mocks.elements.length).toBe(elementCountAfterInit)
     expect(queue.currentIndex.value).toBe(1)
     expect(queue.isPlaying.value).toBe(true)
+  })
+
+  it('preserves playbackRate and volume across src switches and loadedmetadata', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded()
+    queue.setSpeed(1.5)
+    queue.setVolume(0.4)
+    expect(audio.defaultPlaybackRate).toBe(1.5)
+    expect(audio.playbackRate).toBe(1.5)
+    expect(audio.volume).toBe(0.4)
+    queue.play()
+
+    audio.emitEnded()
+    expect(audio.src).toContain('aud_next')
+    // src assignment in the mock resets playbackRate to defaultPlaybackRate; loadMedia must re-apply.
+    expect(audio.defaultPlaybackRate).toBe(1.5)
+    expect(audio.playbackRate).toBe(1.5)
+    expect(audio.volume).toBe(0.4)
+
+    // Simulate a browser that also resets rate on load before metadata arrives.
+    audio.playbackRate = 1
+    audio.emitLoaded(300)
+    await flushPromises()
+    expect(audio.playbackRate).toBe(1.5)
+    expect(audio.volume).toBe(0.4)
+  })
+
+  it('ignores AbortError and stale tryPlay rejections after advancing', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    let rejectPlay!: (reason: unknown) => void
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded()
+
+    audio.playImpl = () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectPlay = reject
+      })
+    queue.play()
+    expect(audio.plays).toBe(1)
+
+    // Advance while the first play() promise is still pending.
+    audio.playImpl = null
+    audio.emitEnded()
+    expect(queue.currentIndex.value).toBe(1)
+    audio.emitLoaded(300)
+    await flushPromises()
+    expect(queue.isPlaying.value).toBe(true)
+    expect(queue.loadError.value).toBeNull()
+
+    rejectPlay(new DOMException('The play() request was interrupted', 'AbortError'))
+    await flushPromises()
+    expect(queue.loadError.value).toBeNull()
+    expect(queue.isPlaying.value).toBe(true)
+  })
+
+  it('does not swallow a real user pause after a chapter transition', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded()
+    queue.play()
+    audio.emitEnded()
+    await flushPromises()
+    audio.emitLoaded(300)
+    await flushPromises()
+    expect(queue.isPlaying.value).toBe(true)
+
+    // Explicit Pause after the transition must always win.
+    queue.pause()
+    expect(queue.isPlaying.value).toBe(false)
+
+    audio.emit('canplay')
+    await flushPromises()
+    expect(queue.isPlaying.value).toBe(false)
+    expect(audio.paused).toBe(true)
+  })
+
+  it('treats lock-screen / Bluetooth pause as genuine: no canplay resume and no EOF advance', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded(600)
+    queue.play()
+    expect(queue.isPlaying.value).toBe(true)
+
+    // External pause near EOF (headset / lock screen / OS focus).
+    audio.currentTime = 599.2
+    audio.pause()
+    expect(queue.isPlaying.value).toBe(false)
+
+    audio.emit('canplay')
+    await flushPromises()
+    expect(queue.isPlaying.value).toBe(false)
+    expect(onFileEnd).not.toHaveBeenCalled()
+
+    // Watchdog must not advance while the user is paused.
+    queue.position()
+    queue.position()
+    queue.position()
+    expect(onFileEnd).not.toHaveBeenCalled()
+    expect(queue.currentIndex.value).toBe(0)
+  })
+
+  it('does not EOF-advance while buffering near the end (readyState < HAVE_CURRENT_DATA)', () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded(600)
+    queue.play()
+
+    // Network stall ~2s before EOF: HAVE_METADATA only, still "playing".
+    audio.currentTime = 598
+    audio.paused = false
+    audio.ended = false
+    audio.seeking = false
+    audio.readyState = 1
+
+    expect(queue.position()).toBe(598)
+    expect(queue.position()).toBe(598)
+    expect(queue.position()).toBe(598)
+    expect(onFileEnd).not.toHaveBeenCalled()
+    expect(queue.currentIndex.value).toBe(0)
+
+    // Once data is available again and the playhead is still stuck near EOF, advance.
+    audio.readyState = 4
+    queue.position()
+    queue.position()
+    queue.position()
+    expect(onFileEnd).toHaveBeenCalledOnce()
+    expect(queue.currentIndex.value).toBe(1)
   })
 })
