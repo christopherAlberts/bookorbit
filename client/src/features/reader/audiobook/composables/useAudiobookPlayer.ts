@@ -500,8 +500,8 @@ function togglePlay() {
 }
 
 /**
- * Skip relative to the displayed book timeline, not a fresh Howler seek() read.
- * Howler HTML5 often returns 0 while paused or mid-seek; using that as the skip base
+ * Skip relative to the displayed book timeline, not a fresh HTML5 currentTime read.
+ * Streamed media often returns 0 while paused or mid-seek; using that as the skip base
  * jumps to the start of the current file (minutes / previous chapter). Absolute seek
  * also crosses multi-file boundaries correctly.
  *
