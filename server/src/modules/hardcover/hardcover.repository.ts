@@ -136,6 +136,15 @@ export class HardcoverRepository {
     });
   }
 
+  /** Linked Hardcover book IDs for a user, including links to private-library books. */
+  async findLinkedHardcoverBookIds(userId: number): Promise<number[]> {
+    const rows = await this.db
+      .selectDistinct({ hardcoverBookId: schema.hardcoverBookState.hardcoverBookId })
+      .from(schema.hardcoverBookState)
+      .where(and(eq(schema.hardcoverBookState.userId, userId), isNotNull(schema.hardcoverBookState.hardcoverBookId)));
+    return rows.map((row) => row.hardcoverBookId).filter((id): id is number => id != null);
+  }
+
   async upsertBookState(data: NewHardcoverBookState): Promise<HardcoverBookState> {
     const [row] = await this.db
       .insert(schema.hardcoverBookState)

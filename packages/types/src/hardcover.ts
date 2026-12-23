@@ -182,3 +182,45 @@ export interface SetHardcoverEditionPayload {
 export interface SetHardcoverEditionResult {
   success: boolean;
 }
+
+/** Hardcover reading statuses surfaced on the unmatched dashboard shelf. */
+export type HardcoverUnmatchedShelfStatus = "want_to_read" | "reading" | "read" | "on_hold" | "abandoned";
+
+export interface HardcoverUnmatchedBook {
+  hardcoverBookId: number;
+  hardcoverUserBookId: number;
+  title: string | null;
+  authors: string[];
+  coverUrl: string | null;
+  status: HardcoverUnmatchedShelfStatus;
+  rating: number | null;
+  releaseYear: number | null;
+  slug: string | null;
+  /** Absolute Hardcover book page, ready for `target="_blank"`. */
+  url: string;
+}
+
+export interface HardcoverUnmatchedBooksCounts {
+  all: number;
+  want_to_read: number;
+  reading: number;
+  read: number;
+  on_hold: number;
+  abandoned: number;
+}
+
+/**
+ * Soft dashboard states. `unconfigured` / `disabled` never hit Hardcover.
+ * `error` is returned when there is no usable cache; `stale` marks a last-good payload
+ * served after a refresh failure so the shelf stays usable.
+ */
+export type HardcoverUnmatchedBooksState = "ready" | "unconfigured" | "disabled" | "empty" | "error";
+
+export interface HardcoverUnmatchedBooksResponse {
+  state: HardcoverUnmatchedBooksState;
+  books: HardcoverUnmatchedBook[];
+  counts: HardcoverUnmatchedBooksCounts;
+  cachedAt: string | null;
+  stale: boolean;
+  error: string | null;
+}

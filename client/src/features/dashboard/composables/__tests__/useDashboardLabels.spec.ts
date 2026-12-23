@@ -72,6 +72,7 @@ const SHELF_KEY_BY_TYPE: Record<ScrollerType, string> = {
   'up-next-in-series': 'upNextInSeries',
   random: 'random',
   'smart-scope': 'smartScope',
+  'from-hardcover': 'fromHardcover',
 }
 
 function smartScopeShelf(overrides: Partial<ScrollerConfig> = {}): ScrollerConfig {

@@ -1,5 +1,19 @@
 import { Permission } from '@bookorbit/types';
-import { Body, Controller, Delete, Get, MessageEvent, Param, ParseIntPipe, Patch, Post, Sse } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  DefaultValuePipe,
+  Delete,
+  Get,
+  MessageEvent,
+  Param,
+  ParseBoolPipe,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Query,
+  Sse,
+} from '@nestjs/common';
 import { map, Observable } from 'rxjs';
 
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -16,6 +30,7 @@ import {
 import { HardcoverImportService } from './hardcover-import.service';
 import { HardcoverSettingsService } from './hardcover-settings.service';
 import { HardcoverSyncService } from './hardcover-sync.service';
+import { HardcoverUnmatchedService } from './hardcover-unmatched.service';
 
 @Controller('hardcover')
 @RequirePermission(Permission.HardcoverSync)
@@ -25,6 +40,7 @@ export class HardcoverController {
     private readonly syncService: HardcoverSyncService,
     private readonly importService: HardcoverImportService,
     private readonly bookService: BookService,
+    private readonly unmatchedService: HardcoverUnmatchedService,
   ) {}
 
   @Get('settings')
@@ -121,5 +137,10 @@ export class HardcoverController {
   @Post('import/apply')
   applyImport(@CurrentUser() user: RequestUser, @Body() dto: ApplyHardcoverImportDto) {
     return this.importService.applyImport(user, dto);
+  }
+
+  @Get('unmatched-books')
+  getUnmatchedBooks(@CurrentUser() user: RequestUser, @Query('refresh', new DefaultValuePipe(false), ParseBoolPipe) refresh: boolean) {
+    return this.unmatchedService.getUnmatchedBooks(user, refresh);
   }
 }

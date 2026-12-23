@@ -1,0 +1,283 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { EMPTY_CONTENT_FILTER_RULES } from '@bookorbit/types';
+
+import { HardcoverUnmatchedCache } from './hardcover-unmatched.cache';
+import { HardcoverUnmatchedService } from './hardcover-unmatched.service';
+
+const mockRepo = {
+  findLinkedHardcoverBookIds: vi.fn(),
+  findImportCandidateBooks: vi.fn(),
+  findBookStatesByBookIds: vi.fn(),
+};
+
+const mockClient = {
+  query: vi.fn(),
+};
+
+const mockSettingsService = {
+  getSettings: vi.fn(),
+  getTokenForUser: vi.fn(),
+};
+
+const mockLibraryService = {
+  findAccessibleLibraryIds: vi.fn(),
+};
+
+function makeUser(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 7,
+    isSuperuser: false,
+    contentFilters: EMPTY_CONTENT_FILTER_RULES,
+    ...overrides,
+  } as any;
+}
+
+function enabledSettings(overrides: Record<string, unknown> = {}) {
+  return {
+    tokenConfigured: true,
+    enabled: true,
+    effectiveEnabled: true,
+    disabledReason: null,
+    ...overrides,
+  };
+}
+
+function hardcoverUserBook(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 1000,
+    book_id: 500,
+    edition_id: 20,
+    status_id: 1,
+    rating: 4.5,
+    book: {
+      id: 500,
+      title: 'Unmatched Title',
+      slug: 'unmatched-title',
+      release_year: 2020,
+      cached_contributors: [{ author: { name: 'Ada Lovelace' } }],
+      image: { url: 'https://covers.example/book.jpg' },
+    },
+    edition: {
+      id: 20,
+      isbn_10: null,
+      isbn_13: '9781234567890',
+      image: null,
+    },
+    ...overrides,
+  };
+}
+
+function makeService(cache = new HardcoverUnmatchedCache()) {
+  return new HardcoverUnmatchedService(mockRepo as any, mockClient as any, mockSettingsService as any, mockLibraryService as any, cache);
+}
+
+describe('HardcoverUnmatchedService', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSettingsService.getSettings.mockResolvedValue(enabledSettings());
+    mockSettingsService.getTokenForUser.mockResolvedValue('hc-token');
+    mockLibraryService.findAccessibleLibraryIds.mockResolvedValue([1, 2]);
+    mockRepo.findLinkedHardcoverBookIds.mockResolvedValue([]);
+    mockRepo.findImportCandidateBooks.mockResolvedValue([]);
+    mockRepo.findBookStatesByBookIds.mockResolvedValue([]);
+    mockClient.query.mockResolvedValue({ me: [{ user_books: [] }] });
+  });
+
+  it('returns unconfigured without calling Hardcover when no token is saved', async () => {
+    mockSettingsService.getSettings.mockResolvedValue(
+      enabledSettings({ tokenConfigured: false, effectiveEnabled: false, disabledReason: 'missing_token' }),
+    );
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.state).toBe('unconfigured');
+    expect(result.books).toEqual([]);
+    expect(mockClient.query).not.toHaveBeenCalled();
+    expect(mockSettingsService.getTokenForUser).not.toHaveBeenCalled();
+  });
+
+  it('returns disabled when Hardcover sync is paused', async () => {
+    mockSettingsService.getSettings.mockResolvedValue(enabledSettings({ enabled: false, effectiveEnabled: false, disabledReason: 'user_disabled' }));
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.state).toBe('disabled');
+    expect(mockClient.query).not.toHaveBeenCalled();
+  });
+
+  it('returns empty when every Hardcover book is already linked', async () => {
+    mockClient.query.mockResolvedValue({ me: [{ user_books: [hardcoverUserBook()] }] });
+    mockRepo.findLinkedHardcoverBookIds.mockResolvedValue([500]);
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.state).toBe('empty');
+    expect(result.books).toEqual([]);
+    expect(result.counts).toEqual({
+      all: 0,
+      want_to_read: 0,
+      reading: 0,
+      read: 0,
+      on_hold: 0,
+      abandoned: 0,
+    });
+    expect(JSON.stringify(result)).not.toContain('hc-token');
+    expect(JSON.stringify(result)).not.toContain('api_token');
+  });
+
+  it('filters out books matched by ISBN against local libraries including private ones', async () => {
+    mockClient.query.mockResolvedValue({
+      me: [{ user_books: [hardcoverUserBook({ book_id: 501, edition: { id: 21, isbn_13: '9789999999999', isbn_10: null, image: null } })] }],
+    });
+    mockLibraryService.findAccessibleLibraryIds.mockResolvedValue([9]);
+    mockRepo.findImportCandidateBooks.mockResolvedValue([
+      {
+        bookId: 42,
+        primaryFileId: 1,
+        primaryFileFormat: 'epub',
+        title: 'Local Copy',
+        isbn13: '9789999999999',
+        isbn10: null,
+        hardcoverMetadataId: null,
+        authors: ['Ada Lovelace'],
+        status: null,
+        startedAt: null,
+        finishedAt: null,
+        progress: null,
+      },
+    ]);
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(mockLibraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(expect.anything(), false);
+    expect(result.state).toBe('empty');
+    expect(result.books).toEqual([]);
+  });
+
+  it('returns unmatched books with shelf fields and per-status counts', async () => {
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverUserBook(),
+            hardcoverUserBook({
+              id: 1001,
+              book_id: 501,
+              status_id: 3,
+              rating: null,
+              book: {
+                id: 501,
+                title: 'Finished Book',
+                slug: 'finished-book',
+                release_year: 2018,
+                cached_contributors: [{ name: 'Grace Hopper' }],
+                image: null,
+              },
+              edition: { id: 22, isbn_10: null, isbn_13: null, image: { url: 'https://covers.example/finished.jpg' } },
+            }),
+            hardcoverUserBook({
+              id: 1002,
+              book_id: 502,
+              status_id: 6,
+              book: { id: 502, title: 'Ignored', slug: 'ignored', release_year: null, cached_contributors: [], image: null },
+            }),
+          ],
+        },
+      ],
+    });
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.state).toBe('ready');
+    expect(result.stale).toBe(false);
+    expect(result.books).toHaveLength(2);
+    expect(result.books[0]).toMatchObject({
+      hardcoverBookId: 500,
+      hardcoverUserBookId: 1000,
+      title: 'Unmatched Title',
+      authors: ['Ada Lovelace'],
+      coverUrl: 'https://covers.example/book.jpg',
+      status: 'want_to_read',
+      rating: 4.5,
+      releaseYear: 2020,
+      slug: 'unmatched-title',
+      url: 'https://hardcover.app/books/unmatched-title',
+    });
+    expect(result.books[1]).toMatchObject({
+      hardcoverBookId: 501,
+      status: 'read',
+      coverUrl: 'https://covers.example/finished.jpg',
+      authors: ['Grace Hopper'],
+      url: 'https://hardcover.app/books/finished-book',
+    });
+    expect(result.counts).toEqual({
+      all: 2,
+      want_to_read: 1,
+      reading: 0,
+      read: 1,
+      on_hold: 0,
+      abandoned: 0,
+    });
+    expect(JSON.stringify(result)).not.toContain('hc-token');
+  });
+
+  it('serves cached results on a second call without hitting Hardcover again', async () => {
+    mockClient.query.mockResolvedValue({ me: [{ user_books: [hardcoverUserBook()] }] });
+    const service = makeService();
+
+    const first = await service.getUnmatchedBooks(makeUser());
+    const second = await service.getUnmatchedBooks(makeUser());
+
+    expect(first.books).toHaveLength(1);
+    expect(second.books).toHaveLength(1);
+    expect(mockClient.query).toHaveBeenCalledTimes(1);
+  });
+
+  it('bypasses the live cache when refresh=true', async () => {
+    mockClient.query.mockResolvedValue({ me: [{ user_books: [hardcoverUserBook()] }] });
+    const service = makeService();
+
+    await service.getUnmatchedBooks(makeUser());
+    await service.getUnmatchedBooks(makeUser(), true);
+
+    expect(mockClient.query).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns stale cached data when a refresh fails after a successful load', async () => {
+    mockClient.query.mockResolvedValueOnce({ me: [{ user_books: [hardcoverUserBook()] }] }).mockRejectedValueOnce(new Error('rate limit exceeded'));
+    const service = makeService();
+
+    await service.getUnmatchedBooks(makeUser());
+    const stale = await service.getUnmatchedBooks(makeUser(), true);
+
+    expect(stale.stale).toBe(true);
+    expect(stale.state).toBe('ready');
+    expect(stale.books).toHaveLength(1);
+    expect(stale.error).toContain('temporarily unavailable');
+    expect(JSON.stringify(stale)).not.toContain('hc-token');
+  });
+
+  it('returns a soft error state when Hardcover fails with no cache', async () => {
+    mockClient.query.mockRejectedValue(new Error('network down'));
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.state).toBe('error');
+    expect(result.books).toEqual([]);
+    expect(result.error).toContain('temporarily unavailable');
+    expect(JSON.stringify(result)).not.toContain('hc-token');
+  });
+
+  it('invalidates cached unmatched results for a user', async () => {
+    mockClient.query.mockResolvedValue({ me: [{ user_books: [hardcoverUserBook()] }] });
+    const cache = new HardcoverUnmatchedCache();
+    const service = makeService(cache);
+
+    await service.getUnmatchedBooks(makeUser());
+    service.invalidateUser(7);
+    await service.getUnmatchedBooks(makeUser());
+
+    expect(mockClient.query).toHaveBeenCalledTimes(2);
+  });
+});

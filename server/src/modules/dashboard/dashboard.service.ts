@@ -183,6 +183,7 @@ export class DashboardService {
         return this.dashboardRepo.countWantToReadBooks(accessibleLibraryIds, user.id, contentFilters);
       case ScrollerType.UP_NEXT_IN_SERIES:
       case ScrollerType.RANDOM:
+      case ScrollerType.FROM_HARDCOVER:
         return null;
     }
   }
@@ -258,6 +259,9 @@ export class DashboardService {
         return this.dashboardRepo.findUpNextInSeriesBookIds(accessibleLibraryIds, user.id, clampedLimit, contentFilters, options);
       case ScrollerType.RANDOM:
         return this.dashboardRepo.findRandomBookIds(accessibleLibraryIds, user.id, clampedLimit, contentFilters, options);
+      case ScrollerType.FROM_HARDCOVER:
+        // Served by GET /hardcover/unmatched-books; the local book-id scroller path stays empty.
+        return [];
     }
   }
 }

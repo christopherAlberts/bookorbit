@@ -35,6 +35,7 @@ const SHELF_NAME_KEYS: Record<ScrollerType, ShelfNameKey> = {
   'up-next-in-series': 'upNextInSeries',
   random: 'random',
   'smart-scope': 'smartScope',
+  'from-hardcover': 'fromHardcover',
 }
 
 export function useDashboardLabels() {

@@ -13616,6 +13616,36 @@
         "default": "No books found."
       }
     },
+    "fromHardcover": {
+      "refresh": "Refresh from Hardcover",
+      "refreshing": "Refreshing…",
+      "filters": {
+        "all": "All",
+        "wantToRead": "Want to Read",
+        "reading": "Reading",
+        "read": "Read",
+        "onHold": "Paused",
+        "abandoned": "DNF"
+      },
+      "status": {
+        "want_to_read": "Want to Read",
+        "reading": "Reading",
+        "read": "Read",
+        "on_hold": "Paused",
+        "abandoned": "DNF"
+      },
+      "empty": {
+        "filtered": "No unmatched Hardcover books in this status.",
+        "allMatched": "Every Hardcover book in your account is already matched in BookOrbit.",
+        "unconfigured": "Connect Hardcover to see books from your Hardcover lists that are not in BookOrbit yet.",
+        "disabled": "Hardcover sync is paused. Turn it back on in settings to refresh this shelf.",
+        "error": "Could not load books from Hardcover."
+      },
+      "connect": "Open Hardcover settings",
+      "openOnHardcover": "Open {title} on Hardcover",
+      "noCover": "No cover",
+      "staleNotice": "Showing cached Hardcover results."
+    },
     "settings": {
       "title": "Customize Dashboard",
       "preferencesTitle": "Dashboard preferences",
@@ -13648,7 +13678,8 @@
         "wantToRead": "Want to Read",
         "upNextInSeries": "Up Next in Series",
         "random": "Discover Something New",
-        "smartScope": "Smart Scope"
+        "smartScope": "Smart Scope",
+        "fromHardcover": "From Hardcover"
       },
       "shelfLayout": {
         "title": "Shelf layout",

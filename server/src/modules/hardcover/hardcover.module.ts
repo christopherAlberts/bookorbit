@@ -14,6 +14,8 @@ import { HardcoverQueueService } from './hardcover-queue.service';
 import { HardcoverRepository } from './hardcover.repository';
 import { HardcoverSettingsService } from './hardcover-settings.service';
 import { HardcoverSyncService } from './hardcover-sync.service';
+import { HardcoverUnmatchedCache } from './hardcover-unmatched.cache';
+import { HardcoverUnmatchedService } from './hardcover-unmatched.service';
 
 @Module({
   imports: [AchievementModule, BookModule, LibraryModule, UserBookStatusModule],
@@ -22,10 +24,12 @@ import { HardcoverSyncService } from './hardcover-sync.service';
     HardcoverQueueService,
     HardcoverClientService,
     HardcoverRepository,
+    HardcoverUnmatchedCache,
     HardcoverSettingsService,
     HardcoverBookMatchService,
     HardcoverSyncService,
     HardcoverImportService,
+    HardcoverUnmatchedService,
     HardcoverAutoSyncSchedulerService,
     HardcoverEventListener,
   ],

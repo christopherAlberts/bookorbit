@@ -33,10 +33,20 @@ const mockBookService = {
   verifyBookAccess: vi.fn(),
 };
 
+const mockUnmatchedService = {
+  getUnmatchedBooks: vi.fn(),
+};
+
 const mockUser = { id: 1, isSuperuser: false, permissions: [] };
 
 function makeController() {
-  return new HardcoverController(mockSettingsService as any, mockSyncService as any, mockImportService as any, mockBookService as any);
+  return new HardcoverController(
+    mockSettingsService as any,
+    mockSyncService as any,
+    mockImportService as any,
+    mockBookService as any,
+    mockUnmatchedService as any,
+  );
 }
 
 describe('HardcoverController', () => {
@@ -216,5 +226,12 @@ describe('HardcoverController', () => {
     const result = await makeController().applyImport(mockUser as any, dto);
     expect(result).toEqual({ applied: 1, failed: 0 });
     expect(mockImportService.applyImport).toHaveBeenCalledWith(mockUser, dto);
+  });
+
+  it('getUnmatchedBooks delegates to service with refresh flag', async () => {
+    mockUnmatchedService.getUnmatchedBooks.mockResolvedValue({ state: 'ready', books: [], counts: { all: 0 } });
+    const result = await makeController().getUnmatchedBooks(mockUser as any, true);
+    expect(result).toEqual({ state: 'ready', books: [], counts: { all: 0 } });
+    expect(mockUnmatchedService.getUnmatchedBooks).toHaveBeenCalledWith(mockUser, true);
   });
 });

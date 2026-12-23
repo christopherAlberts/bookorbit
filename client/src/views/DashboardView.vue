@@ -13,6 +13,7 @@ import DashboardScroller from '@/features/dashboard/components/DashboardScroller
 import DashboardSettingsSheet from '@/features/dashboard/components/DashboardSettingsSheet.vue'
 import DashboardWelcome from '@/features/dashboard/components/DashboardWelcome.vue'
 import DashboardWidgetRow from '@/features/dashboard/components/DashboardWidgetRow.vue'
+import FromHardcoverShelf from '@/features/dashboard/components/FromHardcoverShelf.vue'
 import { SHELF_LAYOUT, useDashboardConfig } from '@/features/dashboard/composables/useDashboardConfig'
 import { useDashboardLabels } from '@/features/dashboard/composables/useDashboardLabels'
 import { useOnboardingTour } from '@/features/onboarding/composables/useOnboardingTour'
@@ -179,7 +180,14 @@ onUnmounted(() => {
           />
           <div v-if="enabledScrollers.length > 0" :class="shelfLayoutClass">
             <template v-for="(shelf, index) in shelves" :key="`${dashboardRevision}-${shelf.key}`">
+              <FromHardcoverShelf
+                v-if="shelf.type === 'from-hardcover'"
+                :title="shelf.title"
+                class="min-w-0 animate-fade-up"
+                :style="{ animationDelay: `${index * 100}ms` }"
+              />
               <DashboardScroller
+                v-else
                 :type="shelf.type"
                 :title="shelf.title"
                 :limit="shelf.limit"
