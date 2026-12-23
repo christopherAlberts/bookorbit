@@ -3,85 +3,93 @@ import { flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import type { AudiobookManifest, BookDetail } from '@bookorbit/types'
 
+type Listener = EventListenerOrEventListenerObject
+
 const mocks = vi.hoisted(() => {
-  const howls: Array<{
-    options: Record<string, unknown>
-    stateValue: string
-    position: number
-    play: () => number
-    pause: () => unknown
-    stop: () => unknown
-    unload: () => unknown
-    seek: (position?: number) => number
-    duration: () => number
-    rate: () => unknown
-    volume: () => unknown
-    once: (event: string, handler: () => void) => unknown
-    load: () => unknown
-    emitLoad: () => void
+  const elements: Array<{
+    src: string
+    currentTime: number
+    duration: number
+    paused: boolean
+    ended: boolean
+    playbackRate: number
+    volume: number
+    preload: string
+    readyState: number
+    error: MediaError | null
+    emit: (type: string) => void
+    emitLoad: (durationSeconds?: number) => void
+    play: () => Promise<void>
+    pause: () => void
   }> = []
 
-  class MockHowl {
-    readonly options: Record<string, unknown>
-    readonly handlers = new Map<string, () => void>()
-    stateValue = 'unloaded'
-    position = 0
+  class MockAudio {
+    src = ''
+    currentTime = 0
+    duration = Number.NaN
+    paused = true
+    ended = false
+    playbackRate = 1
+    volume = 1
+    preload = 'metadata'
+    readyState = 0
+    error: MediaError | null = null
+    readonly listeners = new Map<string, Set<Listener>>()
 
-    constructor(options: Record<string, unknown>) {
-      this.options = options
-      howls.push(this)
+    constructor() {
+      elements.push(this)
     }
 
-    state() {
-      return this.stateValue
+    addEventListener(type: string, listener: Listener) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+      this.listeners.get(type)!.add(listener)
     }
-    once(event: string, handler: () => void) {
-      this.handlers.set(event, handler)
-      return this
+
+    removeEventListener(type: string, listener: Listener) {
+      this.listeners.get(type)?.delete(listener)
     }
+
+    emit(type: string) {
+      const event = new Event(type)
+      for (const listener of this.listeners.get(type) ?? []) {
+        if (typeof listener === 'function') listener(event)
+        else listener.handleEvent(event)
+      }
+    }
+
     load() {
-      this.stateValue = 'loading'
-      return this
+      this.readyState = 1
+      this.ended = false
+      this.error = null
     }
-    emitLoad() {
-      this.stateValue = 'loaded'
-      ;(this.options.onload as () => void)?.()
-      this.handlers.get('load')?.()
-    }
+
     play() {
-      ;(this.options.onplay as () => void)?.()
-      return 1
+      this.paused = false
+      this.ended = false
+      this.emit('play')
+      return Promise.resolve()
     }
+
     pause() {
-      ;(this.options.onpause as () => void)?.()
-      return this
+      this.paused = true
+      this.emit('pause')
     }
-    seek(position?: number) {
-      if (position !== undefined) this.position = position
-      return this.position
+
+    removeAttribute(name: string) {
+      if (name === 'src') this.src = ''
     }
-    duration() {
-      return 600
-    }
-    rate() {
-      return this
-    }
-    volume() {
-      return this
-    }
-    stop() {
-      ;(this.options.onstop as () => void)?.()
-      return this
-    }
-    unload() {
-      this.stateValue = 'unloaded'
-      return this
+
+    emitLoad(durationSeconds = 600) {
+      this.duration = durationSeconds
+      this.readyState = 4
+      this.emit('loadedmetadata')
+      this.emit('canplay')
     }
   }
 
   return {
-    howls,
-    MockHowl,
+    elements,
+    MockAudio,
     libraries: null as unknown as import('vue').Ref<Array<{ id: number; name: string; passwordProtected: boolean }>>,
     api: vi.fn<(input: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>>(),
     requestAudioFocus: vi.fn<(owner: string) => void>(),
@@ -91,7 +99,7 @@ const mocks = vi.hoisted(() => {
   }
 })
 
-vi.mock('howler', () => ({ Howl: mocks.MockHowl }))
+vi.stubGlobal('Audio', mocks.MockAudio)
 vi.mock('@/lib/api', () => ({ api: mocks.api, refreshAccessToken: vi.fn<() => Promise<string>>() }))
 vi.mock('@/lib/audio-focus', () => ({
   registerAudioFocusOwner: mocks.registerAudioFocusOwner,
@@ -266,10 +274,16 @@ function stubApis(detail = bookDetail(), man = manifest()) {
   })
 }
 
+function primaryAudio() {
+  // Each queue constructs playback then preload; the latest playback node is at length-2.
+  return mocks.elements.at(-2) ?? mocks.elements[0]!
+}
+
 describe('useAudiobookPlayer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.howls.length = 0
+    mocks.elements.length = 0
+    vi.stubGlobal('Audio', mocks.MockAudio)
     mocks.libraries.value = [{ id: 1, name: 'Lib', passwordProtected: true }]
     installMediaSessionMock()
     useAudiobookPlayer().stop()
@@ -280,12 +294,12 @@ describe('useAudiobookPlayer', () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
-    expect(mocks.howls).toHaveLength(1)
-    mocks.howls[0]!.emitLoad()
+    expect(mocks.elements.length).toBeGreaterThanOrEqual(2)
+    primaryAudio().emitLoad()
 
     player.play()
     expect(player.isPlaying.value).toBe(true)
-    const howlCountAfterPlay = mocks.howls.length
+    const elementCountAfterPlay = mocks.elements.length
 
     player.attachFullPlayer()
     expect(player.fullPlayerOpen.value).toBe(true)
@@ -295,7 +309,7 @@ describe('useAudiobookPlayer', () => {
     expect(player.isPlaying.value).toBe(true)
 
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
-    expect(mocks.howls).toHaveLength(howlCountAfterPlay)
+    expect(mocks.elements.length).toBe(elementCountAfterPlay)
     expect(player.isPlaying.value).toBe(true)
     expect(player.fileFormat.value).toBe('m4b')
   })
@@ -311,43 +325,43 @@ describe('useAudiobookPlayer', () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
-    const howl = mocks.howls[0]!
-    howl.emitLoad()
+    const audio = primaryAudio()
+    audio.emitLoad()
     player.play()
 
-    // Continuous playback advances Howler without manual seeks; UI tracks absolute time.
-    howl.position = 180
+    // Continuous playback advances currentTime; UI tracks absolute time.
+    audio.currentTime = 180
     player.syncFromQueue()
     expect(player.absolutePositionSeconds.value).toBe(180)
 
     player.skipBack()
     expect(player.absolutePositionSeconds.value).toBe(165)
-    expect(howl.position).toBe(165)
+    expect(audio.currentTime).toBe(165)
 
     player.skipForward()
     expect(player.absolutePositionSeconds.value).toBe(195)
-    expect(howl.position).toBe(195)
+    expect(audio.currentTime).toBe(195)
   })
 
-  it('does not jump to the start when Howler reports 0 during skip-back', async () => {
+  it('does not jump to the start when HTML5 reports 0 during skip-back', async () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
-    const howl = mocks.howls[0]!
-    howl.emitLoad()
+    const audio = primaryAudio()
+    audio.emitLoad()
     player.play()
 
-    howl.position = 240
+    audio.currentTime = 240
     player.syncFromQueue()
     expect(player.absolutePositionSeconds.value).toBe(240)
 
-    // Simulate the HTML5 mid-seek / paused glitch: Howler returns 0 while the UI still
+    // Simulate the HTML5 mid-seek / paused glitch: currentTime returns 0 while the UI still
     // shows the last good absolute time. Skip must use that displayed time, not the 0.
-    howl.position = 0
+    audio.currentTime = 0
     player.skipBack()
 
     expect(player.absolutePositionSeconds.value).toBe(225)
-    expect(howl.position).toBe(225)
+    expect(audio.currentTime).toBe(225)
     expect(player.currentFileIndex.value).toBe(0)
   })
 
@@ -383,9 +397,9 @@ describe('useAudiobookPlayer', () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
-    const howl = mocks.howls[0]!
-    howl.emitLoad()
-    howl.position = 300
+    const audio = primaryAudio()
+    audio.emitLoad()
+    audio.currentTime = 300
     player.syncFromQueue()
 
     mocks.api.mockClear()
@@ -407,6 +421,56 @@ describe('useAudiobookPlayer', () => {
     expect(scrubHistoryPosts.length).toBeGreaterThan(0)
     const body = JSON.parse(String(scrubHistoryPosts[0]![1]?.body)) as { eventType: string }
     expect(body.eventType).toBe('before_seek')
+  })
+
+  it('advances to the next file and keeps playing when the current part ends', async () => {
+    const audioFileIdB = 100
+    const multi = bookDetail()
+    multi.files = [
+      ...multi.files,
+      {
+        id: audioFileIdB,
+        role: 'content',
+        format: 'mp3',
+        filename: 'orbit-2.mp3',
+        sizeBytes: 100,
+        absolutePath: '/books/Orbit/orbit-2.mp3',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        durationSeconds: 300,
+      },
+    ]
+    const man = manifest()
+    man.assets = [
+      { assetId: 'a1', fileId: FILE_ID, sequence: 0, format: 'mp3', durationMs: 300_000, sizeBytes: 100, etag: 'e1' },
+      { assetId: 'a2', fileId: audioFileIdB, sequence: 1, format: 'mp3', durationMs: 300_000, sizeBytes: 100, etag: 'e2' },
+    ]
+    man.chapters = [
+      { id: 'c1', title: 'Part01', assetId: 'a1', sequence: 0, startMs: 0, endMs: 300_000, assetOffsetMs: 0 },
+      { id: 'c2', title: 'Part02', assetId: 'a2', sequence: 1, startMs: 300_000, endMs: 600_000, assetOffsetMs: 0 },
+    ]
+    man.totalDurationMs = 600_000
+    stubApis(multi, man)
+
+    const player = useAudiobookPlayer()
+    await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
+    await flushPromises()
+    const audio = primaryAudio()
+    audio.emitLoad(300)
+    player.play()
+    expect(player.isPlaying.value).toBe(true)
+
+    audio.ended = true
+    audio.paused = true
+    audio.currentTime = 300
+    audio.emit('ended')
+    audio.emit('pause')
+    await flushPromises()
+    primaryAudio().emitLoad(300)
+    await flushPromises()
+
+    expect(player.currentFileIndex.value).toBe(1)
+    expect(player.isPlaying.value).toBe(true)
+    expect(primaryAudio().src).toContain('a2')
   })
 
   it('skips across multi-file boundaries on the absolute book timeline', async () => {
@@ -436,11 +500,11 @@ describe('useAudiobookPlayer', () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
-    mocks.howls[0]!.emitLoad()
+    primaryAudio().emitLoad(300)
 
     // 5s into file 2 (absolute 305). Skip back 15s should land 10s before the end of file 1.
     player.seekToAbsoluteSeconds(305)
-    mocks.howls[1]?.emitLoad()
+    primaryAudio().emitLoad(300)
     expect(player.currentFileIndex.value).toBe(1)
     expect(player.absolutePositionSeconds.value).toBe(305)
 
@@ -480,7 +544,7 @@ describe('useAudiobookPlayer', () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
-    mocks.howls[0]!.emitLoad()
+    primaryAudio().emitLoad()
     setActionHandler.mockClear()
     mediaSessionHandlers.clear()
 
@@ -556,7 +620,7 @@ describe('useAudiobookPlayer', () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
-    mocks.howls[0]!.emitLoad()
+    primaryAudio().emitLoad()
     player.play()
 
     const otherDetail = { ...bookDetail(), id: 43, title: 'Other' }
@@ -577,7 +641,7 @@ describe('useAudiobookPlayer', () => {
     const player = useAudiobookPlayer()
     await player.open({ bookId: BOOK_ID, fileId: FILE_ID })
     await flushPromises()
-    mocks.howls[0]!.emitLoad()
+    primaryAudio().emitLoad()
     player.play()
 
     player.dismiss()

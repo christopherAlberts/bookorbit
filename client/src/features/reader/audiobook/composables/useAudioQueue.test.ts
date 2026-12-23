@@ -1,86 +1,114 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+type Listener = EventListenerOrEventListenerObject
+
 const mocks = vi.hoisted(() => {
-  const howls: MockHowl[] = []
-  class MockHowl {
-    readonly options: Record<string, unknown>
-    readonly handlers = new Map<string, () => void>()
-    stateValue = 'unloaded'
-    position = 0
+  const elements: MockAudio[] = []
+
+  class MockAudio {
+    static instances = elements
+    #src = ''
+    currentTime = 0
+    duration = Number.NaN
+    paused = true
+    ended = false
+    seeking = false
+    defaultPlaybackRate = 1
+    playbackRate = 1
+    volume = 1
+    preload = 'metadata'
+    readyState = 0
+    error: MediaError | null = null
     loads = 0
     plays = 0
-    unloaded = false
+    playImpl: (() => Promise<void>) | null = null
+    readonly listeners = new Map<string, Set<Listener>>()
 
-    constructor(options: Record<string, unknown>) {
-      this.options = options
-      howls.push(this)
+    constructor() {
+      elements.push(this)
     }
 
-    state() {
-      return this.stateValue
+    get src() {
+      return this.#src
     }
-    once(event: string, handler: () => void) {
-      this.handlers.set(event, handler)
-      return this
+
+    set src(value: string) {
+      this.#src = value
+      // Chromium/Safari reset playbackRate to defaultPlaybackRate on src assignment.
+      this.playbackRate = this.defaultPlaybackRate
     }
+
+    addEventListener(type: string, listener: Listener) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+      this.listeners.get(type)!.add(listener)
+    }
+
+    removeEventListener(type: string, listener: Listener) {
+      this.listeners.get(type)?.delete(listener)
+    }
+
+    emit(type: string) {
+      const event = new Event(type)
+      for (const listener of this.listeners.get(type) ?? []) {
+        if (typeof listener === 'function') listener(event)
+        else listener.handleEvent(event)
+      }
+    }
+
     load() {
       this.loads++
-      this.stateValue = 'loading'
-      return this
+      this.readyState = 1
+      this.ended = false
+      this.error = null
+      this.playbackRate = this.defaultPlaybackRate
     }
-    emitLoad() {
-      this.stateValue = 'loaded'
-      ;(this.options.onload as () => void)()
-      this.handlers.get('load')?.()
-    }
-    emitError() {
-      this.stateValue = 'unloaded'
-      ;(this.options.onloaderror as (id: number, code: number) => void)(1, 4)
-    }
-    emitPlayError(message = 'Playback failed') {
-      ;(this.options.onplayerror as (id: number, err: unknown) => void)(1, message)
-    }
-    emitEnd() {
-      ;(this.options.onend as () => void)()
-    }
+
     play() {
       this.plays++
-      ;(this.options.onplay as () => void)()
-      return 1
+      if (this.playImpl) return this.playImpl()
+      this.paused = false
+      this.ended = false
+      this.emit('play')
+      return Promise.resolve()
     }
+
     pause() {
-      ;(this.options.onpause as () => void)()
-      return this
+      this.paused = true
+      this.emit('pause')
     }
-    seek(position?: number) {
-      if (position !== undefined) this.position = position
-      return this.position
+
+    removeAttribute(name: string) {
+      if (name === 'src') this.#src = ''
     }
-    duration() {
-      return 600
+
+    emitLoaded(durationSeconds = 600) {
+      this.duration = durationSeconds
+      this.readyState = 4
+      this.emit('loadedmetadata')
+      this.emit('canplay')
     }
-    rate() {
-      return this
+
+    emitError() {
+      this.error = { code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED' } as MediaError
+      this.readyState = 0
+      this.emit('error')
     }
-    volume() {
-      return this
-    }
-    stop() {
-      ;(this.options.onstop as () => void)()
-      return this
-    }
-    unload() {
-      this.unloaded = true
-      this.stateValue = 'unloaded'
-      return this
+
+    emitEnded() {
+      this.ended = true
+      this.paused = true
+      this.currentTime = Number.isFinite(this.duration) ? this.duration : this.currentTime
+      this.emit('ended')
+      this.emit('pause')
     }
   }
-  return { refresh: vi.fn<() => Promise<string>>(), howls, MockHowl }
+
+  return { refresh: vi.fn<() => Promise<string>>(), elements, MockAudio }
 })
 
 vi.mock('@/lib/api', () => ({ refreshAccessToken: mocks.refresh }))
-vi.mock('howler', () => ({ Howl: mocks.MockHowl }))
+vi.stubGlobal('Audio', mocks.MockAudio)
 
 import { howlerFormat, useAudioQueue } from './useAudioQueue'
 
@@ -106,38 +134,50 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
+function primary(): InstanceType<typeof mocks.MockAudio> {
+  // First constructed element is the playback node; second is the preload warmer.
+  return mocks.elements[0]!
+}
+
+function preload(): InstanceType<typeof mocks.MockAudio> | undefined {
+  return mocks.elements[1]
+}
+
 describe('useAudioQueue media error recovery', () => {
   beforeEach(() => {
-    vi.restoreAllMocks()
-    mocks.howls.length = 0
+    mocks.elements.length = 0
     mocks.refresh.mockReset()
+    mocks.refresh.mockResolvedValue('fresh-token')
+    vi.stubGlobal('Audio', mocks.MockAudio)
   })
 
   it('renews the access cookie, resumes at the last known position, and preserves settings', async () => {
     mocks.refresh.mockResolvedValue('fresh-token')
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    const original = mocks.howls[0]!
-    original.emitLoad()
+    const audio = primary()
+    expect(audio.src).toBe(contentUrl)
+    audio.emitLoaded()
     queue.setSpeed(1.5)
     queue.setVolume(0.4)
     queue.play()
-    original.seek(143)
+    audio.currentTime = 143
     expect(queue.position()).toBe(143)
 
-    original.emitError()
+    audio.emitError()
     expect(queue.isPlaying.value).toBe(false)
     expect(queue.position()).toBe(143)
     await flushPromises()
 
     expect(mocks.refresh).toHaveBeenCalledOnce()
-    expect(original.unloaded).toBe(true)
-    const retry = mocks.howls[1]!
-    expect(retry.options).toMatchObject({ src: [contentUrl], rate: 1.5, volume: 0.4 })
-    expect(retry.loads).toBe(1)
-    retry.emitLoad()
-    expect(retry.position).toBe(143)
-    expect(retry.plays).toBe(1)
+    expect(audio.src).toContain('recovery=')
+    expect(audio.playbackRate).toBe(1.5)
+    expect(audio.volume).toBe(0.4)
+    expect(audio.loads).toBeGreaterThanOrEqual(2)
+    audio.emitLoaded()
+    await flushPromises()
+    expect(audio.currentTime).toBe(143)
+    expect(audio.plays).toBeGreaterThanOrEqual(1)
     expect(queue.isPlaying.value).toBe(true)
     expect(queue.loadError.value).toBeNull()
   })
@@ -146,23 +186,21 @@ describe('useAudioQueue media error recovery', () => {
     mocks.refresh.mockRejectedValue(new Error('refresh failed'))
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    const original = mocks.howls[0]!
-    original.emitLoad()
+    const audio = primary()
+    audio.emitLoaded()
     queue.play()
-    original.seek(120)
-    original.emitError()
+    audio.currentTime = 120
+    audio.emitError()
     await flushPromises()
 
     expect(mocks.refresh).toHaveBeenCalledOnce()
-    expect(original.unloaded).toBe(true)
-    const retry = mocks.howls[1]!
-    expect(retry.loads).toBe(1)
+    expect(audio.src).toContain('recovery=')
     expect(queue.position()).toBe(120)
     expect(queue.loadError.value).toBeNull()
 
-    retry.emitLoad()
-    expect(retry.position).toBe(120)
-    expect(retry.plays).toBe(1)
+    audio.emitLoaded()
+    await flushPromises()
+    expect(audio.currentTime).toBe(120)
     expect(queue.isPlaying.value).toBe(true)
   })
 
@@ -170,12 +208,11 @@ describe('useAudioQueue media error recovery', () => {
     mocks.refresh.mockResolvedValue('fresh-token')
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    mocks.howls[0]!.emitError()
+    primary().emitError()
     await flushPromises()
-    mocks.howls[1]!.emitError()
+    primary().emitError()
 
     expect(mocks.refresh).toHaveBeenCalledOnce()
-    expect(mocks.howls).toHaveLength(2)
     expect(queue.position()).toBe(120)
     expect(queue.loadError.value).toBe('Failed to load audio file')
   })
@@ -185,16 +222,16 @@ describe('useAudioQueue media error recovery', () => {
     mocks.refresh.mockResolvedValue('fresh-token')
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    mocks.howls[0]!.emitError()
+    primary().emitError()
     await flushPromises()
-    mocks.howls[1]!.emitLoad()
+    primary().emitLoaded()
+    await flushPromises()
 
     now.mockReturnValue(1_006_000)
-    mocks.howls[1]!.emitError()
+    primary().emitError()
     await flushPromises()
 
     expect(mocks.refresh).toHaveBeenCalledTimes(2)
-    expect(mocks.howls).toHaveLength(3)
     expect(queue.loadError.value).toBeNull()
   })
 
@@ -203,18 +240,16 @@ describe('useAudioQueue media error recovery', () => {
     mocks.refresh.mockReturnValue(pending.promise)
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    const original = mocks.howls[0]!
-    original.emitLoad()
+    const audio = primary()
+    audio.emitLoaded()
     queue.play()
-    original.emitError()
+    audio.emitError()
     queue.pause()
     pending.resolve('fresh-token')
     await flushPromises()
-    const retry = mocks.howls[1]!
-    retry.emitLoad()
+    audio.emitLoaded()
+    await flushPromises()
 
-    expect(retry.position).toBe(120)
-    expect(retry.plays).toBe(0)
     expect(queue.isPlaying.value).toBe(false)
   })
 
@@ -223,12 +258,16 @@ describe('useAudioQueue media error recovery', () => {
     mocks.refresh.mockReturnValue(pending.promise)
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    mocks.howls[0]!.emitError()
+    const audio = primary()
+    const srcBeforeDestroy = audio.src
+    audio.emitError()
     queue.destroy()
     pending.resolve('fresh-token')
     await flushPromises()
 
-    expect(mocks.howls).toHaveLength(1)
+    // destroy() clears src via load(); a late refresh must not point it at the asset again.
+    expect(audio.src).not.toContain(file.assetId)
+    expect(audio.src).not.toBe(srcBeforeDestroy)
     expect(queue.loadError.value).toBeNull()
   })
 
@@ -238,13 +277,13 @@ describe('useAudioQueue media error recovery', () => {
     const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
     const queue = useAudioQueue(7, [file, nextFile], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    mocks.howls[0]!.emitError()
+    primary().emitError()
     queue.nextFile()
     pending.resolve('fresh-token')
     await flushPromises()
 
     expect(queue.currentIndex.value).toBe(1)
-    expect(mocks.howls).toHaveLength(2)
+    expect(primary().src).toContain('aud_next')
     expect(queue.loadError.value).toBeNull()
   })
 
@@ -252,166 +291,160 @@ describe('useAudioQueue media error recovery', () => {
     const unknownDuration = { assetId: 'aud_unknown', format: 'mp3', durationMs: 0 }
     const queue = useAudioQueue(7, [unknownDuration], vi.fn())
     queue.goToAsset(unknownDuration.assetId, 0)
-    const howl = mocks.howls[0]!
-    howl.stateValue = 'loaded'
-    howl.duration = () => 0
+    const audio = primary()
+    audio.readyState = 4
+    audio.duration = 0
     queue.duration.value = 0
 
     queue.seek(143)
 
-    expect(howl.position).toBe(143)
     expect(queue.position()).toBe(143)
   })
 
   it('does not clamp seeks to a short live duration when the manifest duration is longer', () => {
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 400)
-    const howl = mocks.howls[0]!
-    howl.emitLoad()
-    howl.position = 400
-    // Simulate Howler reporting only a short/wrong duration while playback is already past it.
+    const audio = primary()
+    audio.emitLoaded()
+    audio.currentTime = 400
     queue.duration.value = 120
 
     queue.seek(390)
 
-    expect(howl.position).toBe(390)
+    expect(audio.currentTime).toBe(390)
     expect(queue.position()).toBe(390)
   })
 
   it('keeps the last known position while a seek is still pending load', () => {
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 120)
-    const howl = mocks.howls[0]!
-    howl.stateValue = 'loading'
-    howl.position = 0
+    const audio = primary()
+    audio.readyState = 0
+    audio.currentTime = 0
 
     queue.seek(200)
     expect(queue.position()).toBe(200)
 
-    howl.position = 0
+    audio.currentTime = 0
     expect(queue.position()).toBe(200)
   })
 
-  it('keeps the seek target when Howler transiently reports 0 mid-seek', () => {
+  it('keeps the seek target when HTML5 transiently reports 0 mid-seek', () => {
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 180)
-    const howl = mocks.howls[0]!
-    howl.emitLoad()
-    howl.position = 180
+    const audio = primary()
+    audio.emitLoaded()
+    audio.currentTime = 180
     expect(queue.position()).toBe(180)
 
     queue.seek(170)
-    // HTML5 currentTime often reads 0 while Howler's pause-then-seek settles.
-    howl.position = 0
+    audio.currentTime = 0
     expect(queue.position()).toBe(170)
 
-    howl.position = 170
+    audio.currentTime = 170
     expect(queue.position()).toBe(170)
   })
 
-  it('ignores a sudden Howler zero while paused at a substantial position', () => {
+  it('ignores a sudden zero while paused at a substantial position', () => {
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 240)
-    const howl = mocks.howls[0]!
-    howl.emitLoad()
-    howl.position = 240
+    const audio = primary()
+    audio.emitLoaded()
+    audio.currentTime = 240
     expect(queue.position()).toBe(240)
 
     queue.pause()
-    howl.position = 0
+    audio.currentTime = 0
     expect(queue.position()).toBe(240)
   })
 
   it('skips backward and forward by seconds within a file after continuous playback', () => {
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 0)
-    const howl = mocks.howls[0]!
-    howl.emitLoad()
+    const audio = primary()
+    audio.emitLoaded()
     queue.play()
 
-    // Simulate the ticker advancing with live Howler time (no manual seeks yet).
-    howl.position = 125
+    audio.currentTime = 125
     expect(queue.position()).toBe(125)
 
     queue.seek(queue.position() - 10)
-    expect(howl.position).toBe(115)
+    expect(audio.currentTime).toBe(115)
     expect(queue.position()).toBe(115)
 
-    howl.position = 115
+    audio.currentTime = 115
     queue.seek(queue.position() + 30)
-    expect(howl.position).toBe(145)
+    expect(audio.currentTime).toBe(145)
     expect(queue.position()).toBe(145)
   })
 
-  it('passes Chrome-safe Howler options for m4b assets', () => {
+  it('loads m4b content URLs on the single playback element', () => {
     const m4b = { assetId: 'aud_m4b', format: 'm4b', durationMs: 600_000 }
     const queue = useAudioQueue(7, [m4b], vi.fn())
     queue.goToAsset(m4b.assetId, 0)
 
-    expect(mocks.howls[0]!.options).toMatchObject({
-      format: ['mp4'],
-      html5: true,
-      preload: 'metadata',
-    })
+    expect(primary().src).toBe('/api/v1/audiobooks/7/assets/aud_m4b/content')
+    expect(primary().preload).toBe('metadata')
   })
 
-  it('plays after load when play is requested while the Howl is still loading', () => {
+  it('plays after metadata when play is requested while still loading', async () => {
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 0)
-    const howl = mocks.howls[0]!
-    howl.stateValue = 'loading'
+    const audio = primary()
+    audio.readyState = 1
 
     queue.play()
-    expect(howl.plays).toBe(0)
+    expect(audio.plays).toBe(1)
 
-    howl.emitLoad()
-    expect(howl.plays).toBe(1)
+    audio.emitLoaded()
+    await flushPromises()
     expect(queue.isPlaying.value).toBe(true)
   })
 
-  it('surfaces play errors instead of silently staying in a playing UI state', () => {
+  it('surfaces play errors instead of silently staying in a playing UI state', async () => {
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 0)
-    const howl = mocks.howls[0]!
-    howl.emitLoad()
+    const audio = primary()
+    audio.emitLoaded()
+    audio.play = () => {
+      audio.plays++
+      return Promise.reject(new Error('NotAllowedError: play blocked'))
+    }
     queue.play()
-    expect(queue.isPlaying.value).toBe(true)
+    await flushPromises()
 
-    howl.emitPlayError('NotAllowedError')
     expect(queue.isPlaying.value).toBe(false)
     expect(queue.loadError.value).toBe('NotAllowedError')
   })
 
-  it('evicts a preloaded neighbour that fails so advancing creates a fresh Howl', async () => {
+  it('warms the next file and still advances when the preload warmer fails', async () => {
     mocks.refresh.mockResolvedValue('fresh-token')
     const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
     const queue = useAudioQueue(7, [file, nextFile], vi.fn())
     queue.goToAsset(file.assetId, 0)
-    const current = mocks.howls[0]!
-    const neighbour = mocks.howls[1]!
-    expect(neighbour.options).toMatchObject({ src: ['/api/v1/audiobooks/7/assets/aud_next/content'] })
+    const audio = primary()
+    const warmer = preload()
+    expect(warmer?.src).toBe('/api/v1/audiobooks/7/assets/aud_next/content')
 
-    neighbour.emitError()
-    expect(neighbour.unloaded).toBe(true)
+    warmer?.emitError()
     expect(queue.loadError.value).toBeNull()
     expect(queue.currentIndex.value).toBe(0)
 
-    current.emitLoad()
+    audio.emitLoaded()
     queue.play()
     queue.nextFile()
     queue.play()
     await flushPromises()
 
     expect(queue.currentIndex.value).toBe(1)
-    const replacement = mocks.howls.find((howl) => howl !== current && howl !== neighbour && !howl.unloaded)
-    expect(replacement).toBeDefined()
-    replacement!.emitLoad()
-    expect(replacement!.plays).toBe(1)
+    expect(audio.src).toContain('aud_next')
+    audio.emitLoaded()
+    await flushPromises()
     expect(queue.isPlaying.value).toBe(true)
     expect(queue.loadError.value).toBeNull()
   })
 
-  it('advances on file end after a neighbour preload failure, refreshing and continuing playback', async () => {
+  it('advances on native ended and continues playback on the same element', async () => {
     mocks.refresh.mockResolvedValue('fresh-token')
     const nextFile = { assetId: 'aud_chapter_2', format: 'mp3', durationMs: 600_000 }
     const onFileEnd = vi.fn<(assetId: string) => void>((assetId) => {
@@ -422,44 +455,146 @@ describe('useAudioQueue media error recovery', () => {
     const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
     queue.goToAsset(file.assetId, 0)
 
-    const first = mocks.howls[0]!
-    const preloadedNext = mocks.howls[1]!
-    first.emitLoad()
+    const audio = primary()
+    audio.emitLoaded()
     queue.play()
     expect(queue.isPlaying.value).toBe(true)
 
-    // Auth cookie expired while the next chapter was preloading.
-    preloadedNext.emitError()
-    expect(preloadedNext.unloaded).toBe(true)
-
-    first.emitEnd()
+    audio.emitEnded()
     expect(onFileEnd).toHaveBeenCalledOnce()
     expect(queue.currentIndex.value).toBe(1)
+    expect(audio.src).toContain('aud_chapter_2')
 
     await flushPromises()
-    const activeNext = mocks.howls.find((howl) => howl !== first && howl !== preloadedNext)
-    expect(activeNext).toBeDefined()
-    activeNext!.emitLoad()
+    audio.emitLoaded(300)
+    await flushPromises()
 
-    expect(activeNext!.position).toBe(0)
-    expect(activeNext!.plays).toBe(1)
+    expect(audio.currentTime).toBe(0)
     expect(queue.isPlaying.value).toBe(true)
     expect(queue.loadError.value).toBeNull()
   })
 
-  it('rebuilds a fresh Howl and resumes when play is tapped after loadError', async () => {
+  it('advances via EOF fallback when native ended never fires', () => {
+    const nextFile = { assetId: 'aud_chapter_2', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>((assetId) => {
+      expect(assetId).toBe(file.assetId)
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded(600)
+    queue.play()
+
+    // Stuck ~0.8s before duration without `ended` (production Part01 pattern).
+    audio.currentTime = 599.2
+    audio.paused = false
+    audio.ended = false
+    expect(queue.position()).toBe(599.2)
+    expect(onFileEnd).not.toHaveBeenCalled()
+    expect(queue.position()).toBe(599.2)
+    expect(onFileEnd).not.toHaveBeenCalled()
+
+    queue.position()
+    expect(onFileEnd).toHaveBeenCalledOnce()
+    expect(queue.currentIndex.value).toBe(1)
+  })
+
+  it('advances when Play is pressed while parked at EOF of a non-final file', () => {
+    const nextFile = { assetId: 'aud_chapter_2', format: 'mp3', durationMs: 2_853_000 }
+    const part = { assetId: 'aud_part04', format: 'mp3', durationMs: 2_853_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>((assetId) => {
+      expect(assetId).toBe(part.assetId)
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [part, nextFile], onFileEnd)
+    queue.goToAsset(part.assetId, 2853)
+    const audio = primary()
+    audio.emitLoaded(2853.355)
+    audio.currentTime = 2853
+    audio.paused = true
+    expect(queue.position()).toBe(2853)
+
+    queue.play()
+
+    expect(onFileEnd).toHaveBeenCalledOnce()
+    expect(queue.currentIndex.value).toBe(1)
+    expect(audio.src).toContain('aud_chapter_2')
+  })
+
+  it('advances immediately when the element pauses at EOF while play was still requested', () => {
+    const nextFile = { assetId: 'aud_chapter_2', format: 'mp3', durationMs: 3_158_000 }
+    const part = { assetId: 'aud_part02', format: 'mp3', durationMs: 3_158_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>((assetId) => {
+      expect(assetId).toBe(part.assetId)
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [part, nextFile], onFileEnd)
+    queue.goToAsset(part.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded(3158)
+    queue.play()
+
+    audio.currentTime = 3157.78
+    audio.paused = true
+    audio.ended = false
+    queue.position()
+
+    expect(onFileEnd).toHaveBeenCalledOnce()
+    expect(queue.currentIndex.value).toBe(1)
+  })
+
+  it('proactively refreshes the access token near the end of a file', () => {
+    mocks.refresh.mockResolvedValue('fresh-token')
+    const longFile = { assetId: 'aud_long', format: 'mp3', durationMs: 600_000 }
+    const queue = useAudioQueue(7, [longFile], vi.fn())
+    queue.goToAsset(longFile.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded(600)
+    queue.play()
+
+    audio.currentTime = 560
+    queue.position()
+
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+
+    audio.currentTime = 570
+    queue.position()
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+  })
+
+  it('refreshes before activating the next file and still advances if refresh fails', async () => {
+    mocks.refresh.mockRejectedValue(new Error('offline'))
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const queue = useAudioQueue(7, [file, nextFile], vi.fn())
+    queue.goToAsset(file.assetId, 0)
+    primary().emitLoaded()
+    queue.play()
+
+    mocks.refresh.mockClear()
+    queue.nextFile()
+    await flushPromises()
+
+    expect(mocks.refresh).toHaveBeenCalled()
+    expect(queue.currentIndex.value).toBe(1)
+    expect(primary().src).toContain('aud_next')
+  })
+
+  it('rebuilds a fresh media load and resumes when play is tapped after loadError', async () => {
     mocks.refresh.mockResolvedValue('fresh-token')
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 180)
-    const original = mocks.howls[0]!
-    original.emitLoad()
+    const audio = primary()
+    audio.emitLoaded()
     queue.play()
-    original.seek(180)
+    audio.currentTime = 180
 
-    original.emitError()
+    audio.emitError()
     await flushPromises()
-    const autoRetry = mocks.howls[1]!
-    autoRetry.emitError()
+    audio.emitError()
     expect(queue.loadError.value).toBe('Failed to load audio file')
     expect(queue.isPlaying.value).toBe(false)
     expect(queue.position()).toBe(180)
@@ -470,13 +605,11 @@ describe('useAudioQueue media error recovery', () => {
 
     expect(mocks.refresh).toHaveBeenCalledOnce()
     expect(queue.loadError.value).toBeNull()
-    const manualRetry = mocks.howls[2]!
-    expect(manualRetry).toBeDefined()
-    expect(manualRetry.loads).toBe(1)
-    manualRetry.emitLoad()
+    expect(audio.src).toContain('recovery=')
+    audio.emitLoaded()
+    await flushPromises()
 
-    expect(manualRetry.position).toBe(180)
-    expect(manualRetry.plays).toBe(1)
+    expect(audio.currentTime).toBe(180)
     expect(queue.isPlaying.value).toBe(true)
     expect(queue.loadError.value).toBeNull()
   })
@@ -485,19 +618,19 @@ describe('useAudioQueue media error recovery', () => {
     mocks.refresh.mockResolvedValue('fresh-token')
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 90)
-    mocks.howls[0]!.emitError()
+    primary().emitError()
     await flushPromises()
-    mocks.howls[1]!.emitError()
+    primary().emitError()
     expect(queue.loadError.value).toBe('Failed to load audio file')
 
     mocks.refresh.mockRejectedValue(new Error('refresh failed'))
     queue.play()
     await flushPromises()
 
-    const manualRetry = mocks.howls[2]!
-    manualRetry.emitLoad()
-    expect(manualRetry.position).toBe(90)
-    expect(manualRetry.plays).toBe(1)
+    const audio = primary()
+    audio.emitLoaded()
+    await flushPromises()
+    expect(audio.currentTime).toBe(90)
     expect(queue.isPlaying.value).toBe(true)
   })
 
@@ -506,40 +639,214 @@ describe('useAudioQueue media error recovery', () => {
     mocks.refresh.mockResolvedValue('fresh-token')
     const queue = useAudioQueue(7, [file], vi.fn())
     queue.goToAsset(file.assetId, 50)
-    mocks.howls[0]!.emitError()
+    const audio = primary()
+    audio.emitError()
     await flushPromises()
-    mocks.howls[1]!.emitError()
+    audio.emitError()
     expect(mocks.refresh).toHaveBeenCalledOnce()
     expect(queue.loadError.value).toBe('Failed to load audio file')
-    const howlsAfterExhaustedRecovery = mocks.howls.length
+    const loadsAfterExhausted = audio.loads
 
-    // Explicit play always gets another attempt.
     mocks.refresh.mockClear()
     queue.play()
     await flushPromises()
     expect(mocks.refresh).toHaveBeenCalledOnce()
-    const afterPlay = mocks.howls[howlsAfterExhaustedRecovery]!
-    expect(afterPlay).toBeDefined()
+    expect(audio.loads).toBeGreaterThan(loadsAfterExhausted)
 
-    // The rebuilt Howl may auto-recover once; its allowRecovery=false retry must stop.
-    afterPlay.emitError()
+    audio.emitError()
     await flushPromises()
     expect(mocks.refresh).toHaveBeenCalledTimes(2)
-    const autoRetry = mocks.howls[howlsAfterExhaustedRecovery + 1]!
-    autoRetry.emitError()
+    audio.emitError()
     expect(mocks.refresh).toHaveBeenCalledTimes(2)
-    expect(mocks.howls).toHaveLength(howlsAfterExhaustedRecovery + 2)
     expect(queue.loadError.value).toBe('Failed to load audio file')
 
-    // Another explicit play tap still gets a fresh attempt, even inside the cooldown window.
     now.mockReturnValue(2_001_000)
     mocks.refresh.mockClear()
     queue.play()
     await flushPromises()
     expect(mocks.refresh).toHaveBeenCalledOnce()
-    const secondManual = mocks.howls[howlsAfterExhaustedRecovery + 2]!
-    secondManual.emitLoad()
-    expect(secondManual.plays).toBe(1)
+    audio.emitLoaded()
+    await flushPromises()
     expect(queue.isPlaying.value).toBe(true)
+  })
+
+  it('reuses one playback element across file boundaries (gesture-blessed)', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    const elementCountAfterInit = mocks.elements.length
+    audio.emitLoaded()
+    queue.play()
+    audio.emitEnded()
+    await flushPromises()
+    audio.emitLoaded()
+    await flushPromises()
+
+    expect(mocks.elements.length).toBe(elementCountAfterInit)
+    expect(queue.currentIndex.value).toBe(1)
+    expect(queue.isPlaying.value).toBe(true)
+  })
+
+  it('preserves playbackRate and volume across src switches and loadedmetadata', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded()
+    queue.setSpeed(1.5)
+    queue.setVolume(0.4)
+    expect(audio.defaultPlaybackRate).toBe(1.5)
+    expect(audio.playbackRate).toBe(1.5)
+    expect(audio.volume).toBe(0.4)
+    queue.play()
+
+    audio.emitEnded()
+    expect(audio.src).toContain('aud_next')
+    // src assignment in the mock resets playbackRate to defaultPlaybackRate; loadMedia must re-apply.
+    expect(audio.defaultPlaybackRate).toBe(1.5)
+    expect(audio.playbackRate).toBe(1.5)
+    expect(audio.volume).toBe(0.4)
+
+    // Simulate a browser that also resets rate on load before metadata arrives.
+    audio.playbackRate = 1
+    audio.emitLoaded(300)
+    await flushPromises()
+    expect(audio.playbackRate).toBe(1.5)
+    expect(audio.volume).toBe(0.4)
+  })
+
+  it('ignores AbortError and stale tryPlay rejections after advancing', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    let rejectPlay!: (reason: unknown) => void
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded()
+
+    audio.playImpl = () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectPlay = reject
+      })
+    queue.play()
+    expect(audio.plays).toBe(1)
+
+    // Advance while the first play() promise is still pending.
+    audio.playImpl = null
+    audio.emitEnded()
+    expect(queue.currentIndex.value).toBe(1)
+    audio.emitLoaded(300)
+    await flushPromises()
+    expect(queue.isPlaying.value).toBe(true)
+    expect(queue.loadError.value).toBeNull()
+
+    rejectPlay(new DOMException('The play() request was interrupted', 'AbortError'))
+    await flushPromises()
+    expect(queue.loadError.value).toBeNull()
+    expect(queue.isPlaying.value).toBe(true)
+  })
+
+  it('does not swallow a real user pause after a chapter transition', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded()
+    queue.play()
+    audio.emitEnded()
+    await flushPromises()
+    audio.emitLoaded(300)
+    await flushPromises()
+    expect(queue.isPlaying.value).toBe(true)
+
+    // Explicit Pause after the transition must always win.
+    queue.pause()
+    expect(queue.isPlaying.value).toBe(false)
+
+    audio.emit('canplay')
+    await flushPromises()
+    expect(queue.isPlaying.value).toBe(false)
+    expect(audio.paused).toBe(true)
+  })
+
+  it('treats lock-screen / Bluetooth pause as genuine: no canplay resume and no EOF advance', async () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded(600)
+    queue.play()
+    expect(queue.isPlaying.value).toBe(true)
+
+    // External pause near EOF (headset / lock screen / OS focus).
+    audio.currentTime = 599.2
+    audio.pause()
+    expect(queue.isPlaying.value).toBe(false)
+
+    audio.emit('canplay')
+    await flushPromises()
+    expect(queue.isPlaying.value).toBe(false)
+    expect(onFileEnd).not.toHaveBeenCalled()
+
+    // Watchdog must not advance while the user is paused.
+    queue.position()
+    queue.position()
+    queue.position()
+    expect(onFileEnd).not.toHaveBeenCalled()
+    expect(queue.currentIndex.value).toBe(0)
+  })
+
+  it('does not EOF-advance while buffering near the end (readyState < HAVE_CURRENT_DATA)', () => {
+    const nextFile = { assetId: 'aud_next', format: 'mp3', durationMs: 600_000 }
+    const onFileEnd = vi.fn<(assetId: string) => void>(() => {
+      queue.activateIndex(1, 0)
+      queue.play()
+    })
+    const queue = useAudioQueue(7, [file, nextFile], onFileEnd)
+    queue.goToAsset(file.assetId, 0)
+    const audio = primary()
+    audio.emitLoaded(600)
+    queue.play()
+
+    // Network stall ~2s before EOF: HAVE_METADATA only, still "playing".
+    audio.currentTime = 598
+    audio.paused = false
+    audio.ended = false
+    audio.seeking = false
+    audio.readyState = 1
+
+    expect(queue.position()).toBe(598)
+    expect(queue.position()).toBe(598)
+    expect(queue.position()).toBe(598)
+    expect(onFileEnd).not.toHaveBeenCalled()
+    expect(queue.currentIndex.value).toBe(0)
+
+    // Once data is available again and the playhead is still stuck near EOF, advance.
+    audio.readyState = 4
+    queue.position()
+    queue.position()
+    queue.position()
+    expect(onFileEnd).toHaveBeenCalledOnce()
+    expect(queue.currentIndex.value).toBe(1)
   })
 })
