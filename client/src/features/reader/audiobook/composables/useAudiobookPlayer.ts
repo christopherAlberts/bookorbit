@@ -1,10 +1,13 @@
 import { computed, ref, shallowRef, watch, type WatchStopHandle } from 'vue'
-import type { AudiobookManifest, AudiobookManifestAsset, AudiobookManifestChapter, BookDetail } from '@bookorbit/types'
+import type { AudiobookManifest, AudiobookManifestAsset, AudiobookManifestChapter, AudiobookPlaybackSource, BookDetail } from '@bookorbit/types'
 import { api } from '@/lib/api'
 import { registerAudioFocusOwner, requestAudioFocus } from '@/lib/audio-focus'
+import { useAuth } from '@/features/auth/composables/useAuth'
 import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 import { createCoverFillArtworkUrl } from '@/features/book/lib/cover-fill-artwork'
 import { useLibraries } from '@/features/library/composables/useLibraries'
+import { audiobookCoverCacheKey } from '../offline/byte-range'
+import { getOfflineRecord, hasReadyOfflineCopy } from '../offline/offline-storage'
 import { useAudioProgress } from './useAudioProgress'
 import { useAudioQueue, type AudioFile } from './useAudioQueue'
 import { useAudioSettings } from './useAudioSettings'
@@ -40,6 +43,7 @@ const fileFormat = ref<string | null>(null)
 const libraryId = ref<number | null>(null)
 const fromPasswordProtectedLibrary = ref(false)
 const trackingEnabled = ref(true)
+const playbackSource = ref<AudiobookPlaybackSource>('streaming')
 
 const title = ref('')
 const authors = ref<string[]>([])
@@ -113,6 +117,8 @@ const sleepTimerActive = computed(() => sleepAtChapterEnd.value || sleepTimerRem
 
 const { coverUrl } = useCoverVersions()
 const { libraries } = useLibraries()
+const { user } = useAuth()
+const currentUserId = computed(() => user.value?.id ?? null)
 
 function ensurePagehideListener() {
   if (pagehideBound || typeof window === 'undefined') return
@@ -321,6 +327,7 @@ function destroyEngine({ clearMetadata = true, bumpGeneration = true }: { clearM
     manifest.value = null
     error.value = null
     trackingEnabled.value = true
+    playbackSource.value = 'streaming'
   }
 }
 
@@ -398,10 +405,10 @@ async function reloadStaleManifest() {
   }
 }
 
-function initQueue(startAssetId: string, startPosition: number, files: AudioFile[]) {
+function initQueue(startAssetId: string, startPosition: number, files: AudioFile[], offline = false) {
   teardownQueueWatches()
   queue?.destroy()
-  queue = useAudioQueue(bookId.value!, files, onFileEnd)
+  queue = useAudioQueue(bookId.value!, files, onFileEnd, { offlinePlayback: offline })
   queue.goToAsset(startAssetId, startPosition)
   queue.setSpeed(settings.value?.playbackSpeed.value ?? 1)
   queue.setVolume(settings.value?.volume.value ?? 1)
@@ -742,6 +749,7 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
     trackingEnabled,
     manifestRevision,
     assets: audioFiles,
+    userId: currentUserId,
     onManifestStale: () => {
       void reloadStaleManifest()
     },
@@ -749,35 +757,71 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
   })
 
   seekHistory = useSeekHistory(nextBookId)
-  listeningHistory = useListeningHistory(nextBookId)
+  listeningHistory = useListeningHistory(nextBookId, { userId: currentUserId })
   listeningHistory.resetSessionMarkers()
 
   try {
-    const [detailRes, manifestRes] = await Promise.all([
-      api(`/api/v1/books/${nextBookId}`).then((r) => {
-        if (!r.ok) throw new Error(`Failed to load book (${r.status})`)
-        return r.json() as Promise<BookDetail>
-      }),
-      api(`/api/v1/audiobooks/${nextBookId}/manifest`).then((r) => {
-        if (!r.ok) throw new Error(`Failed to load audiobook manifest (${r.status})`)
-        return r.json() as Promise<AudiobookManifest>
-      }),
-      progress.load(),
-      settings.value.init(),
-      nextTracking ? listeningHistory.load() : Promise.resolve(),
-    ])
+    const offlineReady = await hasReadyOfflineCopy(nextBookId)
+    let detailRes: BookDetail | null = null
+    let manifestRes: AudiobookManifest | null = null
+    let usingOffline = false
 
-    if (generation !== openGeneration || bookId.value !== nextBookId) return
+    try {
+      const [detailJson, manifestJson] = await Promise.all([
+        api(`/api/v1/books/${nextBookId}`).then((r) => {
+          if (!r.ok) throw new Error(`Failed to load book (${r.status})`)
+          return r.json() as Promise<BookDetail>
+        }),
+        api(`/api/v1/audiobooks/${nextBookId}/manifest`).then((r) => {
+          if (!r.ok) throw new Error(`Failed to load audiobook manifest (${r.status})`)
+          return r.json() as Promise<AudiobookManifest>
+        }),
+      ])
+      detailRes = detailJson
+      manifestRes = manifestJson
+      usingOffline = offlineReady
+    } catch (networkError) {
+      if (!offlineReady) throw networkError
+      const offline = await getOfflineRecord(nextBookId)
+      if (!offline || offline.status !== 'ready') throw networkError
+      manifestRes = offline.manifest
+      detailRes = {
+        ...(offline.card as unknown as BookDetail),
+        id: offline.bookId,
+        libraryId: offline.libraryId,
+        title: offline.title,
+        authors: offline.authors.map((name) => ({ id: 0, name, sortName: null })),
+        folderPath: offline.title,
+        coverSource: offline.hasCover ? 'extracted' : null,
+        coverVersion: offline.coverVersion ?? '',
+        files: offline.manifest.assets.map((asset) => ({
+          id: asset.fileId,
+          format: asset.format,
+          role: 'content',
+          sizeBytes: asset.sizeBytes,
+        })),
+      } as BookDetail
+      usingOffline = true
+    }
+
+    await Promise.all([progress.load(), settings.value.init(), nextTracking ? listeningHistory.load() : Promise.resolve()])
+
+    if (generation !== openGeneration || bookId.value !== nextBookId || !detailRes || !manifestRes) return
 
     detail.value = detailRes
     manifest.value = manifestRes
+    playbackSource.value = usingOffline ? 'offline' : 'streaming'
     libraryId.value = detailRes.libraryId
     fileFormat.value = resolveFileFormat(detailRes, nextFileId, manifestRes)
     fromPasswordProtectedLibrary.value = resolveLibraryProtection(detailRes.libraryId)
     title.value = manifestRes.book.title || detailRes.title || detailRes.folderPath.split('/').pop() || 'Untitled'
-    authors.value = detailRes.authors.map((author) => author.name)
+    authors.value = Array.isArray(detailRes.authors) ? detailRes.authors.map((author) => (typeof author === 'string' ? author : author.name)) : []
     narrators.value = manifestRes.book.narrators ?? []
-    coverSrc.value = detailRes.coverSource ? coverUrl(nextBookId, 'cover', detailRes.coverVersion, 'audio') : null
+    coverSrc.value = usingOffline
+      ? audiobookCoverCacheKey(nextBookId)
+      : detailRes.coverSource
+        ? coverUrl(nextBookId, 'cover', detailRes.coverVersion, 'audio')
+        : null
 
     if (!manifestRes.assets.length) {
       error.value = 'No audio files found for this book.'
@@ -818,6 +862,7 @@ async function open(options: AudiobookPlayerOpenOptions): Promise<void> {
         format: f.format,
         durationMs: f.durationMs,
       })),
+      usingOffline,
     )
 
     updateMediaSessionMetadata(detailRes)
@@ -898,6 +943,7 @@ export function useAudiobookPlayer() {
     sleepAtChapterEnd,
     sleepTimerActive,
     trackingEnabled,
+    playbackSource,
     settings,
     open,
     attachFullPlayer,

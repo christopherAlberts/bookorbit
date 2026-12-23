@@ -52,6 +52,7 @@ const WIDGET_KEY_BY_TYPE: Record<WidgetType, string> = {
   'year-projection': 'yearProjection',
   'long-wait': 'longWait',
   completed: 'completed',
+  'downloaded-audiobooks': 'downloadedAudiobooks',
 }
 
 // A widget whose Portuguese name genuinely differs from English. Assertions that a
@@ -66,6 +67,7 @@ const SHELF_KEY_BY_TYPE: Record<ScrollerType, string> = {
   'continue-reading': 'continueReading',
   'continue-listening': 'continueListening',
   completed: 'completed',
+  'downloaded-audiobooks': 'downloadedAudiobooks',
   'want-to-read': 'wantToRead',
   'up-next-in-series': 'upNextInSeries',
   random: 'random',

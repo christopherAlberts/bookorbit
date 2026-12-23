@@ -7349,6 +7349,10 @@
       "moreActions": "More actions for {title}",
       "storyGuide": "Story guide ready in the apps",
       "completed": "Completed",
+      "offlineReady": "Saved offline on this device",
+      "offlineDownloading": "Saving offline…",
+      "offlineError": "Offline save failed",
+      "offlineCancelled": "Offline save cancelled",
       "dock": {
         "continue": "Continue",
         "resume": "Resume",
@@ -7555,6 +7559,23 @@
       "textOnlyEpubHint": "Download a narration-free EPUB while preserving reading anchors.",
       "originalNarrated": "Original EPUB with narration",
       "originalNarratedEpub": "Original EPUB with narration"
+    },
+    "offline": {
+      "save": "Save offline",
+      "saveHint": "Save this audiobook on this device for offline listening",
+      "retry": "Retry offline save",
+      "saved": "Audiobook saved offline on this device",
+      "savedOnDevice": "Saved offline",
+      "sizeOnDevice": "{size} on this device",
+      "savingPercent": "Saving {percent}%",
+      "cancel": "Cancel offline save",
+      "cancelled": "Offline save cancelled",
+      "remove": "Remove offline copy",
+      "removed": "Offline copy removed from this device",
+      "removeFailed": "Could not remove the offline copy",
+      "saveFailed": "Could not save this audiobook offline",
+      "quotaError": "Not enough browser storage to save this audiobook offline",
+      "deviceStorageUsed": "Offline audiobooks on this device: {size}"
     },
     "sort": {
       "moveUp": "Move up",
@@ -13586,6 +13607,7 @@
         "continueReading": "No books in progress yet. Start reading one to see it here.",
         "continueListening": "No audiobooks in progress yet. Start listening to one to see it here.",
         "completed": "No completed books yet. Finish a book or audiobook to see it here.",
+        "downloadedAudiobooks": "No audiobooks saved offline on this device yet.",
         "wantToRead": "No books marked want to read yet.",
         "upNextInSeries": "No next-in-series picks yet. Finish a volume to surface the next one.",
         "recentlyAdded": "No books in your library yet.",
@@ -13613,13 +13635,15 @@
         "libraryOverview": "Library Overview",
         "yearProjection": "Year Projection",
         "longWait": "The Long Wait",
-        "completed": "Completed"
+        "completed": "Completed",
+        "downloadedAudiobooks": "Downloaded Audiobooks"
       },
       "shelfNames": {
         "recentlyAdded": "Recently Added",
         "continueReading": "Continue Reading",
         "continueListening": "Continue Listening",
         "completed": "Completed",
+        "downloadedAudiobooks": "Downloaded Audiobooks",
         "wantToRead": "Want to Read",
         "upNextInSeries": "Up Next in Series",
         "random": "Discover Something New",
@@ -13775,6 +13799,13 @@
         "label": "{count, plural, one {book finished} other {books finished}}",
         "hint": "Tap to jump to your Completed shelf",
         "scrollAria": "{count, plural, one {# completed book. Jump to Completed shelf} other {# completed books. Jump to Completed shelf}}"
+      },
+      "downloadedAudiobooks": {
+        "title": "Downloaded Audiobooks",
+        "label": "{count, plural, one {audiobook on this device} other {audiobooks on this device}}",
+        "storageUsed": "{size} used offline on this device",
+        "hint": "Tap to jump to your Downloaded Audiobooks shelf",
+        "scrollAria": "{count, plural, one {# offline audiobook. Jump to Downloaded Audiobooks shelf} other {# offline audiobooks. Jump to Downloaded Audiobooks shelf}}"
       }
     }
   },
@@ -16545,7 +16576,13 @@
       "play": "Play",
       "pause": "Pause",
       "openFullPlayer": "Open audiobook player",
-      "dismissPlayer": "Stop and dismiss audiobook player"
+      "dismissPlayer": "Stop and dismiss audiobook player",
+      "playbackSource": {
+        "offline": "Playing from offline copy on this device",
+        "streaming": "Streaming from server",
+        "offlineShort": "Offline",
+        "streamingShort": "Streaming"
+      }
     },
     "sheet": {
       "expand": "Expand panel",

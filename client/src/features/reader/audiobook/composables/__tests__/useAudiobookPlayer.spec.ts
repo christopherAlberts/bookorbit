@@ -118,6 +118,16 @@ vi.mock('@/features/library/composables/useLibraries', async () => {
     useLibraries: () => ({ libraries: mocks.libraries }),
   }
 })
+vi.mock('@/features/auth/composables/useAuth', async () => {
+  const { ref } = await import('vue')
+  return {
+    useAuth: () => ({ user: ref({ id: 1 }) }),
+  }
+})
+vi.mock('../../offline/offline-storage', () => ({
+  hasReadyOfflineCopy: vi.fn(async () => false),
+  getOfflineRecord: vi.fn(async () => undefined),
+}))
 vi.mock('../useAudioSettings', () => ({
   useAudioSettings: () => ({
     playbackSpeed: ref(1),

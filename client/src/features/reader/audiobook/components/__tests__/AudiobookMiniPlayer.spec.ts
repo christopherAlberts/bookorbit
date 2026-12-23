@@ -24,6 +24,7 @@ const state = {
   absolutePositionSeconds: ref(125),
   skipBackSeconds: ref(15),
   skipForwardSeconds: ref(30),
+  playbackSource: ref<'offline' | 'streaming'>('streaming'),
   togglePlay,
   skipBack,
   skipForward,

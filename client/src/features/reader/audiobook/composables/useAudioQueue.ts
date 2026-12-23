@@ -57,12 +57,25 @@ function isAbortError(err: unknown): boolean {
  * seek/rate and with embedded cover streams) and cannot autoplay the next `<audio>` without a
  * fresh user gesture on mobile. One element + native `ended` + an EOF position fallback fixes both.
  */
-export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (assetId: string) => void) {
+export type AudioQueueOptions = {
+  /**
+   * When true, skip proactive / recovery token refresh. Offline playback is served from
+   * Cache Storage via the service worker and must not fail chapter changes on auth refresh.
+   */
+  offlinePlayback?: boolean
+}
+
+export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (assetId: string) => void, options: AudioQueueOptions = {}) {
   const currentIndex = ref(0)
   const isPlaying = ref(false)
   const currentPosition = ref(0)
   const duration = ref(0)
   const loadError = ref<string | null>(null)
+  let offlinePlayback = options.offlinePlayback === true
+
+  function setOfflinePlayback(enabled: boolean) {
+    offlinePlayback = enabled
+  }
 
   let pendingSeek: number | null = null
   let pendingSeekSetAt = 0
@@ -158,6 +171,7 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
   }
 
   function maybeRefreshTokenNearEnd(positionSeconds: number) {
+    if (offlinePlayback) return
     const assetId = files[currentIndex.value]?.assetId
     if (!assetId || nearEndRefreshStartedForAsset === assetId) return
     const dur = knownDurationSeconds()
@@ -344,6 +358,13 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
       return
     }
 
+    if (offlinePlayback) {
+      recoveryPending = false
+      playRequested = false
+      loadError.value = message
+      return
+    }
+
     void Promise.resolve(refreshAccessToken())
       .catch(() => undefined)
       .then(() => {
@@ -414,7 +435,8 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
       lastRecoveryAt = null
       allowRecovery = true
       // Best-effort: long chapters can outlive the access cookie; never block the src switch.
-      void Promise.resolve(refreshAccessToken()).catch(() => undefined)
+      // Offline copies are served from Cache Storage and do not need a fresh token.
+      if (!offlinePlayback) void Promise.resolve(refreshAccessToken()).catch(() => undefined)
     }
 
     loadError.value = null
@@ -433,6 +455,14 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     isPlaying.value = false
     const epoch = activationEpoch
     const resumePosition = currentPosition.value
+
+    if (offlinePlayback) {
+      recoveryPending = false
+      loadMedia(index, resumePosition, { cacheBust: Date.now(), allowAutoRecovery: true })
+      warmNextFile(index)
+      void tryPlay()
+      return
+    }
 
     void Promise.resolve(refreshAccessToken())
       .catch(() => undefined)
@@ -599,5 +629,6 @@ export function useAudioQueue(bookId: number, files: AudioFile[], onFileEnd: (as
     nextFile,
     prevFile,
     destroy,
+    setOfflinePlayback,
   }
 }

@@ -24,6 +24,7 @@ export * from "./book-link";
 export * from "./book-move";
 export * from "./book-selection";
 export * from "./audiobook";
+export * from "./audiobook-offline";
 export * from "./chapter-health";
 export * from "./upload";
 export * from "./collection";

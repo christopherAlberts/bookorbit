@@ -2,6 +2,7 @@ import { onUnmounted, ref, unref, type MaybeRef } from 'vue'
 import type { AudiobookManifestAsset, AudiobookPlaybackState } from '@bookorbit/types'
 import { api } from '@/lib/api'
 import { createUuid } from '@/lib/uuid'
+import { queueOfflineProgress } from '../offline/offline-sync'
 
 const SAVE_THROTTLE_MS = 5_000
 
@@ -12,6 +13,8 @@ export interface AudioProgressOptions {
   onManifestStale?: () => void
   /** When false, the caller must flush on teardown (persistent player). Defaults to true. */
   autoFlushOnUnmount?: boolean
+  /** Required to persist progress checkpoints to IndexedDB when offline. */
+  userId?: MaybeRef<number | null | undefined>
 }
 
 interface PendingWrite {
@@ -117,12 +120,34 @@ export function useAudioProgress(bookId: number, options: AudioProgressOptions) 
         options.onManifestStale?.()
       } else if (res.status < 500 && res.status !== 429) {
         settle(write)
+      } else {
+        await persistOffline(write, manifestRevision)
       }
     } catch {
-      // Network failure: keep the write and retry it with the same operationId.
+      // Network failure: keep the write (and mirror to IndexedDB) with the same operationId.
+      await persistOffline(write, manifestRevision)
     } finally {
       saving = false
       if (pending !== null && unref(options.manifestRevision) !== staleManifestRevision) scheduleFlush()
+    }
+  }
+
+  async function persistOffline(write: PendingWrite, manifestRevision: string) {
+    const userId = unref(options.userId)
+    if (userId == null) return
+    try {
+      await queueOfflineProgress({
+        userId,
+        bookId,
+        assetId: write.assetId,
+        positionMs: clampToAsset(write),
+        capturedAt: write.capturedAt,
+        operationId: write.operationId,
+        baseRevision: revision.value,
+        manifestRevision,
+      })
+    } catch {
+      // In-memory pending still retries via scheduleFlush.
     }
   }
 

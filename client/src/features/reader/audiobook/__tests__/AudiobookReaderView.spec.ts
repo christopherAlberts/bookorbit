@@ -85,6 +85,7 @@ vi.mock('../composables/useAudiobookPlayer', () => ({
     sleepAtChapterEnd,
     sleepTimerActive,
     settings,
+    playbackSource: ref<'offline' | 'streaming'>('streaming'),
     coverSrc,
     title,
     attachFullPlayer: mocks.attachFullPlayer,

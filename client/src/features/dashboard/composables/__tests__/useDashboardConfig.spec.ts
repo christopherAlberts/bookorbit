@@ -169,7 +169,7 @@ describe('useDashboardConfig', () => {
             smartScopeId: '42',
           },
         ],
-        defaultsVersion: 2,
+        defaultsVersion: 3,
       }),
     )
 
@@ -203,14 +203,15 @@ describe('useDashboardConfig', () => {
       ['continue-reading', 'Continue Reading', true, 3],
       ['continue-listening', 'Continue Listening', true, 4],
       ['completed', 'Completed', true, 5],
-      ['want-to-read', 'Want to Read', false, 6],
-      ['up-next-in-series', 'Up Next in Series', false, 7],
+      ['downloaded-audiobooks', 'Downloaded Audiobooks', true, 6],
+      ['want-to-read', 'Want to Read', false, 7],
+      ['up-next-in-series', 'Up Next in Series', false, 8],
     ])
 
     addScroller('smart-scope')
 
-    expect(scrollers.value).toHaveLength(8)
-    expect(DEFAULT_SCROLLERS).toHaveLength(7)
+    expect(scrollers.value).toHaveLength(9)
+    expect(DEFAULT_SCROLLERS).toHaveLength(8)
   })
 
   it('drops stored shelves of a type this client no longer has and never writes them back', async () => {
@@ -220,7 +221,7 @@ describe('useDashboardConfig', () => {
       JSON.stringify({
         scrollers: [{ id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20, rows: 1 }, retired],
         shelfLayout: 'wide',
-        defaultsVersion: 2,
+        defaultsVersion: 3,
       }),
     )
     const { useDashboardConfig } = await import('../useDashboardConfig')
@@ -236,7 +237,7 @@ describe('useDashboardConfig', () => {
       dashboardShelfConfig: {
         syncAcrossSessions: true,
         shelfLayout: 'wide',
-        defaultsVersion: 2,
+        defaultsVersion: 3,
         scrollers: [
           retired,
           { id: '2', type: 'random', label: 'Discover', enabled: true, order: 1, limit: 20, rows: 1 },
@@ -286,7 +287,7 @@ describe('useDashboardConfig', () => {
           { id: '3', type: 'smart-scope', label: 'Favorites', enabled: true, order: 3, limit: 20, smartScopeId: 42 },
         ],
         shelfLayout: 'wide',
-        defaultsVersion: 2,
+        defaultsVersion: 3,
       }),
     )
 
@@ -300,7 +301,7 @@ describe('useDashboardConfig', () => {
       { id: '3', type: 'smart-scope', label: 'Favorites', enabled: true, order: 2, limit: 20, rows: 1, smartScopeId: 42 },
     ])
 
-    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: 'wide', defaultsVersion: 2 })
+    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: 'wide', defaultsVersion: 3 })
   })
 
   it('falls back to defaults when stored JSON is malformed', async () => {
@@ -342,7 +343,7 @@ describe('useDashboardConfig', () => {
       { id: '1', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20, rows: 1 },
       { id: '17', type: 'smart-scope', label: 'Smart Scope', enabled: true, order: 2, limit: 20, rows: 1, smartScopeId: 23 },
     ])
-    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: 'wide', defaultsVersion: 2 })
+    expect(storedConfig()).toEqual({ scrollers: scrollers.value, shelfLayout: 'wide', defaultsVersion: 3 })
 
     reset()
 
@@ -389,7 +390,7 @@ describe('useDashboardConfig', () => {
     expect(storedConfig()).toEqual({
       scrollers: scrollers.value,
       shelfLayout: SHELF_LAYOUT.TWO_COLUMNS,
-      defaultsVersion: 2,
+      defaultsVersion: 3,
     })
   })
 
@@ -457,7 +458,7 @@ describe('useDashboardConfig', () => {
     const { DEFAULT_SCROLLERS, useDashboardConfig } = await import('../useDashboardConfig')
     const { scrollers, addScroller } = useDashboardConfig()
 
-    expect(DEFAULT_SCROLLERS.map((scroller) => scroller.rows)).toEqual([1, 1, 1, 1, 1, 1, 1])
+    expect(DEFAULT_SCROLLERS.map((scroller) => scroller.rows)).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
 
     addScroller('random')
 
@@ -514,7 +515,7 @@ describe('useDashboardConfig', () => {
           { id: '2', type: 'smart-scope', label: 'Unread', enabled: true, order: 2, limit: 20, smartScopeId: 42 },
         ],
         shelfLayout: 'wide',
-        defaultsVersion: 2,
+        defaultsVersion: 3,
       }),
     )
 
