@@ -11,6 +11,7 @@ import type {
   HardcoverSyncPendingSummary,
   HardcoverSettings,
   HardcoverTokenValidationResult,
+  HardcoverUnmatchedBooksResponse,
   SetHardcoverEditionResult,
   UpdateHardcoverBookSyncPayload,
   UpsertHardcoverSettingsPayload,
@@ -175,5 +176,12 @@ export async function applyHardcoverImport(payload: ApplyHardcoverImportPayload 
     const body = await res.json().catch(() => ({}))
     throw new Error((body as { message?: string }).message ?? 'Failed to import Hardcover read status')
   }
+  return res.json()
+}
+
+export async function fetchHardcoverUnmatchedBooks(refresh = false): Promise<HardcoverUnmatchedBooksResponse> {
+  const query = refresh ? '?refresh=true' : ''
+  const res = await api(`${BASE}/unmatched-books${query}`)
+  if (!res.ok) throw new Error('Failed to fetch unmatched Hardcover books')
   return res.json()
 }

@@ -7,9 +7,9 @@ import { api } from '@/lib/api'
 import { normalizeShelfRows } from '../lib/shelf-rows'
 
 const STORAGE_KEY = 'bookorbit:dashboard:config'
-const MAX_SCROLLERS = 8
+const MAX_SCROLLERS = 9
 /** Bump when a new built-in shelf should appear for existing saved layouts. */
-export const DASHBOARD_DEFAULTS_VERSION = 2
+export const DASHBOARD_DEFAULTS_VERSION = 3
 
 export const SHELF_LAYOUT = {
   WIDE: 'wide',
@@ -32,6 +32,7 @@ export const DEFAULT_SCROLLERS: ScrollerConfig[] = [
   { id: '7', type: 'completed', label: 'Completed', enabled: true, order: 5, limit: 20, rows: 1 },
   { id: '6', type: 'want-to-read', label: 'Want to Read', enabled: false, order: 6, limit: 20, rows: 1 },
   { id: '4', type: 'up-next-in-series', label: 'Up Next in Series', enabled: false, order: 7, limit: 20, rows: 1 },
+  { id: '8', type: 'from-hardcover', label: 'From Hardcover', enabled: true, order: 8, limit: 20, rows: 1 },
 ]
 
 // Persisted-only. Shelf headings and the type selector resolve their text from the active
@@ -45,6 +46,7 @@ export const SCROLLER_LABELS: Record<ScrollerType, string> = {
   'recently-added': 'Recently Added',
   random: 'Discover Something New',
   'smart-scope': 'Smart Scope',
+  'from-hardcover': 'From Hardcover',
 }
 
 /** Stored configs can name shelves this client no longer has; those are dropped on read and never written back. */

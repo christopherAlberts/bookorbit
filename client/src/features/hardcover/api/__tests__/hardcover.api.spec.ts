@@ -27,6 +27,7 @@ import {
   updateHardcoverBookSyncState,
   upsertHardcoverSettings,
   validateHardcoverToken,
+  fetchHardcoverUnmatchedBooks,
 } from '../hardcover.api'
 
 const mockApi = vi.mocked(api)
@@ -332,5 +333,21 @@ describe('hardcover.api', () => {
     mockApi.mockResolvedValueOnce(jsonResponse({ message: 'Already running' }, false))
 
     await expect(startHardcoverSync()).rejects.toThrow('Already running')
+  })
+
+  it('fetches unmatched Hardcover books and supports refresh', async () => {
+    mockApi
+      .mockResolvedValueOnce(jsonResponse({ state: 'ready', books: [], counts: { all: 0 } }))
+      .mockResolvedValueOnce(jsonResponse({ state: 'ready', books: [{ hardcoverBookId: 1 }], counts: { all: 1 } }))
+
+    await expect(fetchHardcoverUnmatchedBooks()).resolves.toEqual({ state: 'ready', books: [], counts: { all: 0 } })
+    await expect(fetchHardcoverUnmatchedBooks(true)).resolves.toEqual({
+      state: 'ready',
+      books: [{ hardcoverBookId: 1 }],
+      counts: { all: 1 },
+    })
+
+    expect(mockApi).toHaveBeenNthCalledWith(1, '/api/v1/hardcover/unmatched-books')
+    expect(mockApi).toHaveBeenNthCalledWith(2, '/api/v1/hardcover/unmatched-books?refresh=true')
   })
 })

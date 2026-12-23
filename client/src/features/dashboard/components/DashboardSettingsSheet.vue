@@ -142,6 +142,7 @@ const ALL_TYPES: ScrollerType[] = [
   'recently-added',
   'random',
   'smart-scope',
+  'from-hardcover',
 ]
 
 function addScroller() {

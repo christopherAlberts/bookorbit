@@ -12,6 +12,7 @@ import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { HARDCOVER_PRIVACY } from './hardcover.constants';
 import { HardcoverClientService } from './hardcover-client.service';
 import { HardcoverRepository } from './hardcover.repository';
+import { HardcoverUnmatchedCache } from './hardcover-unmatched.cache';
 
 const VALID_PRIVACY_IDS = [HARDCOVER_PRIVACY.PUBLIC, HARDCOVER_PRIVACY.FOLLOWS, HARDCOVER_PRIVACY.PRIVATE];
 const VALID_BOOK_SYNC_MODES = ['all_eligible', 'selected_only'] as const;
@@ -23,6 +24,7 @@ export class HardcoverSettingsService {
   constructor(
     private readonly repo: HardcoverRepository,
     private readonly client: HardcoverClientService,
+    private readonly unmatchedCache: HardcoverUnmatchedCache,
   ) {}
 
   async getSettings(userId: number): Promise<HardcoverSettings> {
@@ -75,6 +77,8 @@ export class HardcoverSettingsService {
     if (payload.excludedLibraryIds !== undefined) data.excludedLibraryIds = [...new Set(payload.excludedLibraryIds)].sort((a, b) => a - b);
 
     await this.repo.upsertSettings(userId, data);
+    // Token, enable flag, and exclusions all affect which Hardcover books count as unmatched.
+    this.unmatchedCache.invalidateUser(userId);
     return this.getSettings(userId);
   }
 
@@ -82,6 +86,7 @@ export class HardcoverSettingsService {
     const existing = await this.repo.findSettings(userId);
     if (!existing) throw new NotFoundException('Hardcover integration not configured');
     await this.repo.deleteSettings(userId);
+    this.unmatchedCache.invalidateUser(userId);
     this.logger.log(`[hardcover.disconnect] [end] userId=${userId} - user disconnected`);
   }
 

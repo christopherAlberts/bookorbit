@@ -14,14 +14,19 @@ const mockClient = {
   query: vi.fn(),
 };
 
+const mockUnmatchedCache = {
+  invalidateUser: vi.fn(),
+};
+
 function makeService() {
-  return new HardcoverSettingsService(mockRepo as any, mockClient as any);
+  return new HardcoverSettingsService(mockRepo as any, mockClient as any, mockUnmatchedCache as any);
 }
 
 describe('HardcoverSettingsService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockRepo.userHasHardcoverSyncPermission.mockResolvedValue(true);
+    mockUnmatchedCache.invalidateUser.mockReset();
   });
 
   describe('getSettings', () => {
@@ -159,6 +164,7 @@ describe('HardcoverSettingsService', () => {
       const result = await makeService().upsertSettings(1, { apiToken: 'token', bookSyncMode: 'selected_only' });
       expect(result.tokenConfigured).toBe(true);
       expect(mockRepo.upsertSettings).toHaveBeenCalledWith(1, { apiToken: 'token', bookSyncMode: 'selected_only' });
+      expect(mockUnmatchedCache.invalidateUser).toHaveBeenCalledWith(1);
     });
 
     it('carries existing token forward when updating settings without a new token', async () => {
@@ -178,6 +184,7 @@ describe('HardcoverSettingsService', () => {
         apiToken: 'saved-token',
         enabled: false,
       });
+      expect(mockUnmatchedCache.invalidateUser).toHaveBeenCalledWith(1);
     });
   });
 
@@ -192,6 +199,7 @@ describe('HardcoverSettingsService', () => {
       mockRepo.deleteSettings.mockResolvedValue(undefined);
       await makeService().disconnectUser(1);
       expect(mockRepo.deleteSettings).toHaveBeenCalledWith(1);
+      expect(mockUnmatchedCache.invalidateUser).toHaveBeenCalledWith(1);
     });
   });
 
