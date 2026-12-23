@@ -13,7 +13,7 @@ const db = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/api', () => ({
-  api: (...args: unknown[]) => apiMock(...args),
+  api: (...args: [string, RequestInit?]) => apiMock(...args),
 }))
 
 vi.mock('../offline-db', () => db)

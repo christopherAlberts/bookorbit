@@ -23,7 +23,7 @@ const cacheStore = vi.hoisted(() => {
 })
 
 vi.mock('@/lib/api', () => ({
-  api: (...args: unknown[]) => apiMock(...args),
+  api: (url: string, init?: RequestInit) => apiMock(url, init),
 }))
 
 vi.mock('../offline-db', () => db)
@@ -200,7 +200,7 @@ describe('offline-storage', () => {
       }),
     ).rejects.toBeInstanceOf(OfflineStorageError)
 
-    const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0]
+    const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0] as { status: string; errorMessage: string | null }
     expect(lastPut.status).toBe('error')
     expect(String(lastPut.errorMessage)).toMatch(/storage/i)
   })
