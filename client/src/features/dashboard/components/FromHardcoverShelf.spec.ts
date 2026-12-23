@@ -37,7 +37,7 @@ vi.mock('../composables/useFromHardcoverShelf', () => ({
   }),
 }))
 
-const push = vi.fn()
+const push = vi.fn<(to: { name: string }) => Promise<void>>()
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push }),
 }))
