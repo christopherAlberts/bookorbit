@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const apiMock = vi.fn()
+const apiMock = vi.fn<(...args: unknown[]) => Promise<unknown>>()
 const db = vi.hoisted(() => ({
-  upsertProgressByOperationId: vi.fn(),
-  enqueueListeningHistoryItem: vi.fn(),
-  listProgressQueue: vi.fn(),
-  listListeningHistoryQueue: vi.fn(),
-  deleteProgressItem: vi.fn(),
-  deleteListeningHistoryItem: vi.fn(),
-  updateProgressItem: vi.fn(),
-  updateListeningHistoryItem: vi.fn(),
+  upsertProgressByOperationId: vi.fn<(...args: unknown[]) => Promise<void>>(),
+  enqueueListeningHistoryItem: vi.fn<(...args: unknown[]) => Promise<void>>(),
+  listProgressQueue: vi.fn<(userId: number) => Promise<unknown[]>>(),
+  listListeningHistoryQueue: vi.fn<(userId: number) => Promise<unknown[]>>(),
+  deleteProgressItem: vi.fn<(id: string) => Promise<void>>(),
+  deleteListeningHistoryItem: vi.fn<(id: string) => Promise<void>>(),
+  updateProgressItem: vi.fn<(item: unknown) => Promise<void>>(),
+  updateListeningHistoryItem: vi.fn<(item: unknown) => Promise<void>>(),
 }))
 
 vi.mock('@/lib/api', () => ({

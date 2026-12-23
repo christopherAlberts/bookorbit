@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import type { BookCard, OfflineAudiobookRecord } from '@bookorbit/types'
 
-const listDeviceReadyOfflineBooks = vi.fn()
+const listDeviceReadyOfflineBooks = vi.fn<(userId: number) => Promise<OfflineAudiobookRecord[]>>()
 const userRef = ref<{ id: number } | null>({ id: 7 })
 
 vi.mock('@/features/auth/composables/useAuth', () => ({
@@ -11,7 +11,7 @@ vi.mock('@/features/auth/composables/useAuth', () => ({
 }))
 
 vi.mock('@/features/reader/audiobook/offline/offline-storage', () => ({
-  listDeviceReadyOfflineBooks: (...args: unknown[]) => listDeviceReadyOfflineBooks(...args),
+  listDeviceReadyOfflineBooks: (...args: unknown[]) => listDeviceReadyOfflineBooks(...(args as [number])),
 }))
 
 vi.mock('@/features/book/composables/useBookProgressRefresh', () => ({
@@ -19,7 +19,7 @@ vi.mock('@/features/book/composables/useBookProgressRefresh', () => ({
 }))
 
 vi.mock('@/lib/api', () => ({
-  api: vi.fn(),
+  api: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 }))
 
 function card(id: number, title: string): BookCard {

@@ -1,24 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AudiobookManifest, BookDetail } from '@bookorbit/types'
 
-const apiMock = vi.fn()
+const apiMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
 const db = vi.hoisted(() => ({
-  putOfflineBook: vi.fn(),
-  getOfflineBook: vi.fn(),
-  deleteOfflineBook: vi.fn(),
-  listOfflineBooks: vi.fn(),
-  listReadyOfflineBooks: vi.fn(),
+  putOfflineBook: vi.fn<(record: unknown) => Promise<void>>(),
+  getOfflineBook: vi.fn<(bookId: number) => Promise<unknown>>(),
+  deleteOfflineBook: vi.fn<(bookId: number) => Promise<void>>(),
+  listOfflineBooks: vi.fn<(userId: number) => Promise<unknown[]>>(),
+  listReadyOfflineBooks: vi.fn<(userId: number) => Promise<unknown[]>>(),
 }))
 
 const cacheStore = vi.hoisted(() => {
   const map = new Map<string, Response>()
   return {
     map,
-    put: vi.fn(async (key: string, response: Response) => {
+    put: vi.fn<(key: string, response: Response) => Promise<void>>(async (key, response) => {
       map.set(key, response)
     }),
-    delete: vi.fn(async (key: string) => map.delete(key)),
-    match: vi.fn(async (key: string) => map.get(key)),
+    delete: vi.fn<(key: string) => Promise<boolean>>(async (key) => map.delete(key)),
+    match: vi.fn<(key: string) => Promise<Response | undefined>>(async (key) => map.get(key)),
   }
 })
 
@@ -106,11 +106,11 @@ describe('offline-storage', () => {
     cacheStore.put.mockClear()
     cacheStore.delete.mockClear()
     vi.stubGlobal('caches', {
-      open: vi.fn(async () => cacheStore),
+      open: vi.fn<() => Promise<typeof cacheStore>>(async () => cacheStore),
     })
     vi.stubGlobal('navigator', {
       storage: {
-        persist: vi.fn(async () => true),
+        persist: vi.fn<() => Promise<boolean>>(async () => true),
       },
     })
     vi.resetModules()

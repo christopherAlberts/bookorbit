@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
 
-const refresh = vi.fn(async () => undefined)
+const refresh = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
 const dashboardSummary = ref({ bookCount: 2, bytesUsed: 4096 })
 
 vi.mock('@/features/reader/audiobook/offline/useOfflineAudiobooks', () => ({
