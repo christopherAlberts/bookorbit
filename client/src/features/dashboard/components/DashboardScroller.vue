@@ -17,7 +17,13 @@ import {
   Sparkles,
 } from '@lucide/vue'
 
-import type { BookCard, ConcreteBookMediaKind, CoverAspectRatio, ScrollerType } from '@bookorbit/types'
+import {
+  DASHBOARD_SCROLLER_DEFAULT_LIMIT,
+  type BookCard,
+  type ConcreteBookMediaKind,
+  type CoverAspectRatio,
+  type ScrollerType,
+} from '@bookorbit/types'
 import BookCoverCard from '@/features/book/components/BookCoverCard.vue'
 import BookQuickView from '@/features/book/components/BookQuickView.vue'
 import AddToCollectionSheet from '@/features/collection/components/AddToCollectionSheet.vue'
@@ -42,8 +48,6 @@ const props = defineProps<{
 const attrs = useAttrs()
 const { t } = useI18n()
 
-const DEFAULT_BOOKS_PER_ROW = 20
-
 const { sm } = useBreakpoints(breakpointsTailwind)
 const shelfRows = computed(() => effectiveShelfRows(props.rows ?? MIN_SHELF_ROWS, !sm.value))
 
@@ -51,7 +55,7 @@ const shelfRows = computed(() => effectiveShelfRows(props.rows ?? MIN_SHELF_ROWS
 // already fetched instead of firing another batch request.
 const { books, loading, error, refresh } = useDashboardScroller(
   props.type,
-  shelfBookLimit(props.limit ?? DEFAULT_BOOKS_PER_ROW, shelfRows.value),
+  shelfBookLimit(props.limit ?? DASHBOARD_SCROLLER_DEFAULT_LIMIT, shelfRows.value),
   props.smartScopeId,
 )
 

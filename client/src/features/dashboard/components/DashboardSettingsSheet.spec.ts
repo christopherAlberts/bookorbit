@@ -112,6 +112,16 @@ function storedRows(): number[] {
   return (parsed.scrollers ?? []).map((scroller) => scroller.rows)
 }
 
+function storedLimits(): number[] {
+  const raw = localStorage.getItem('bookorbit:dashboard:config')
+  const parsed = JSON.parse(raw ?? '{}') as { scrollers?: { limit: number }[] }
+  return (parsed.scrollers ?? []).map((scroller) => scroller.limit)
+}
+
+function limitSelect(wrapper: VueWrapper, shelfIndex = 0) {
+  return wrapper.findAll('[data-testid="shelf-limit"]')[shelfIndex]
+}
+
 function shelfOptionLabels(wrapper: VueWrapper): string[] {
   return wrapper
     .find('select')
@@ -396,6 +406,34 @@ describe('DashboardSettingsSheet', () => {
 
     expect(storedRows()[0]).toBe(2)
     expect(storedRows().slice(1)).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
+  })
+
+  it('offers numeric books-per-row presets and All on each shelf', async () => {
+    const wrapper = await openSheet()
+    await openShelvesTab(wrapper)
+
+    const select = limitSelect(wrapper)
+    expect(select).toBeDefined()
+    expect(select!.findAll('option').map((option) => option.text())).toEqual(['10 books', '20 books', '50 books', '100 books', 'All'])
+    expect((select!.element as HTMLSelectElement).value).toBe('20')
+  })
+
+  it('persists All and a numeric limit independently per shelf', async () => {
+    const wrapper = await openSheet()
+    await openShelvesTab(wrapper)
+
+    const firstLimit = limitSelect(wrapper, 0)
+    const secondLimit = limitSelect(wrapper, 1)
+    expect(firstLimit).toBeDefined()
+    expect(secondLimit).toBeDefined()
+    await firstLimit!.setValue(0)
+    await secondLimit!.setValue(100)
+    const saveButton = wrapper.findAll('button').find((button) => button.text() === en.common.save)
+    await saveButton?.trigger('click')
+
+    expect(storedLimits()[0]).toBe(0)
+    expect(storedLimits()[1]).toBe(100)
+    expect(storedLimits().slice(2)).toEqual([20, 20, 20, 20, 20, 20, 20])
   })
 
   it('discards a row change when the sheet is cancelled and reopened', async () => {

@@ -13694,7 +13694,7 @@
       },
       "shelfSync": {
         "label": "Sync shelves across sessions",
-        "description": "Save shelf order, visibility, row counts, and layout to your account. When off, shelf settings stay in this browser."
+        "description": "Save shelf order, visibility, row counts, item limits, and layout to your account. When off, shelf settings stay in this browser."
       },
       "saveFailed": "Could not save dashboard settings. Check your connection and try again.",
       "libraryScope": {
@@ -13709,6 +13709,12 @@
         "label": "Rows of books",
         "option": "{count, plural, one {One row of books} other {# rows of books}}",
         "hint": "Set how many rows of books each shelf shows. Narrow screens show at most two."
+      },
+      "shelfLimit": {
+        "label": "Books per row",
+        "option": "{count, plural, one {# book} other {# books}}",
+        "all": "All",
+        "hint": "Choose how many books each row can hold, or All to fill the shelf up to the server ceiling. Rows multiply a numeric limit."
       },
       "reorderHintWidget": "Drag the handle to reorder, or use the arrows. Toggle to show or hide a widget.",
       "reorderHintShelf": "Drag the handle to reorder, or use the arrows. Toggle to show or hide a shelf.",

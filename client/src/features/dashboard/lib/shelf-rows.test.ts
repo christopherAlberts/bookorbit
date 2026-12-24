@@ -1,7 +1,17 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
+import { DASHBOARD_SCROLLER_LIMIT_ALL, DASHBOARD_SCROLLER_MAX_LIMIT } from '@bookorbit/types'
 
-import { COMPACT_MAX_SHELF_ROWS, MAX_SHELF_ROWS, chunkIntoBands, effectiveShelfRows, normalizeShelfRows, shelfBookLimit } from './shelf-rows'
+import {
+  COMPACT_MAX_SHELF_ROWS,
+  MAX_SHELF_ROWS,
+  chunkIntoBands,
+  effectiveShelfRows,
+  normalizeShelfLimit,
+  normalizeShelfRows,
+  shelfBookLimit,
+  shelfLimitSelectOptions,
+} from './shelf-rows'
 
 describe('normalizeShelfRows', () => {
   it.each([
@@ -56,24 +66,61 @@ describe('effectiveShelfRows', () => {
   })
 })
 
+describe('normalizeShelfLimit', () => {
+  it('keeps positive numeric limits and clamps to the shared ceiling', () => {
+    expect(normalizeShelfLimit(20)).toBe(20)
+    expect(normalizeShelfLimit(100)).toBe(100)
+    expect(normalizeShelfLimit(DASHBOARD_SCROLLER_MAX_LIMIT + 25)).toBe(DASHBOARD_SCROLLER_MAX_LIMIT)
+  })
+
+  it('preserves All / unlimited as the shared sentinel', () => {
+    expect(normalizeShelfLimit(DASHBOARD_SCROLLER_LIMIT_ALL)).toBe(DASHBOARD_SCROLLER_LIMIT_ALL)
+    expect(normalizeShelfLimit('0')).toBe(DASHBOARD_SCROLLER_LIMIT_ALL)
+    expect(normalizeShelfLimit('all')).toBe(DASHBOARD_SCROLLER_LIMIT_ALL)
+    expect(normalizeShelfLimit('Unlimited')).toBe(DASHBOARD_SCROLLER_LIMIT_ALL)
+  })
+
+  it('parses numeric strings and falls back for invalid values', () => {
+    expect(normalizeShelfLimit('50')).toBe(50)
+    expect(normalizeShelfLimit('oops')).toBe(20)
+    expect(normalizeShelfLimit(undefined)).toBe(20)
+    expect(normalizeShelfLimit(null, 12)).toBe(12)
+  })
+})
+
 describe('shelfBookLimit', () => {
   it('scales the per-row limit by the row count', () => {
     expect(shelfBookLimit(20, 1)).toBe(20)
     expect(shelfBookLimit(20, 2)).toBe(40)
+    expect(shelfBookLimit(20, 3)).toBe(60)
   })
 
   it('clamps to the maximum the server accepts', () => {
-    expect(shelfBookLimit(20, 3)).toBe(50)
+    expect(shelfBookLimit(200, 3)).toBe(DASHBOARD_SCROLLER_MAX_LIMIT)
   })
 
   it('respects a smaller stored per-row limit', () => {
     expect(shelfBookLimit(9, 3)).toBe(27)
   })
 
+  it('resolves All to the shared ceiling regardless of rows', () => {
+    expect(shelfBookLimit(DASHBOARD_SCROLLER_LIMIT_ALL, 1)).toBe(DASHBOARD_SCROLLER_MAX_LIMIT)
+    expect(shelfBookLimit(DASHBOARD_SCROLLER_LIMIT_ALL, 3)).toBe(DASHBOARD_SCROLLER_MAX_LIMIT)
+  })
+
   it('degrades a nonsense per-row limit to one book per row', () => {
-    expect(shelfBookLimit(0, 1)).toBe(1)
     expect(shelfBookLimit(-5, 2)).toBe(2)
     expect(shelfBookLimit(Number.NaN, 3)).toBe(3)
+  })
+})
+
+describe('shelfLimitSelectOptions', () => {
+  it('lists presets with All last', () => {
+    expect(shelfLimitSelectOptions(20)).toEqual([10, 20, 50, 100, DASHBOARD_SCROLLER_LIMIT_ALL])
+  })
+
+  it('includes a legacy custom limit without dropping All', () => {
+    expect(shelfLimitSelectOptions(12)).toEqual([10, 12, 20, 50, 100, DASHBOARD_SCROLLER_LIMIT_ALL])
   })
 })
 

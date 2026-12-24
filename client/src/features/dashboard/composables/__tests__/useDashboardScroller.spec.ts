@@ -148,6 +148,16 @@ describe('useDashboardScroller', () => {
     expect(state.books.value).toEqual([{ id: 42 }])
   })
 
+  it('requests more than twenty books when the shelf limit is raised', async () => {
+    mockSuccessfulBatch(Array.from({ length: 45 }, (_, index) => ({ id: index + 1 })))
+    const state = mountComposable('completed', 45)
+
+    await flushPromises()
+
+    expect(batchBody().items[0]).toMatchObject({ type: 'completed', limit: 45 })
+    expect(state.books.value).toHaveLength(45)
+  })
+
   it('debounces progress events and refreshes dashboard membership', async () => {
     vi.useFakeTimers()
     mockSuccessfulBatch([{ id: 42 }])

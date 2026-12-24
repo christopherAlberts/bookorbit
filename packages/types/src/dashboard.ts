@@ -18,9 +18,21 @@ export const SCROLLER_TYPES = Object.values(SCROLLER_TYPE) as ReadonlyArray<Scro
 
 export const DASHBOARD_SCROLLER_BATCH_MAX = 8;
 
-// The server rejects a larger per-shelf limit. Shared so the client can size a
-// multi-row shelf without guessing the ceiling it will be validated against.
-export const DASHBOARD_SCROLLER_MAX_LIMIT = 50;
+/** Default books-per-row when a shelf config omits `limit` or stores an invalid value. */
+export const DASHBOARD_SCROLLER_DEFAULT_LIMIT = 20;
+
+/**
+ * Stored `ScrollerConfig.limit` meaning "as many matching books as the server allows".
+ * The client resolves this to `DASHBOARD_SCROLLER_MAX_LIMIT` before calling the API;
+ * the API itself always receives a positive integer within that ceiling.
+ */
+export const DASHBOARD_SCROLLER_LIMIT_ALL = 0;
+
+// Practical safety ceiling for one shelf request. Shared so the client can size a
+// multi-row shelf (or "All") without guessing the max the server will accept.
+// Horizontal scroll keeps rendering cheap; card hydration and payload size are the
+// real costs, so this is not a true unbounded library dump.
+export const DASHBOARD_SCROLLER_MAX_LIMIT = 500;
 
 /**
  * The single-shelf response for `GET /dashboard/scrollers/:type`.
@@ -104,7 +116,10 @@ export interface ScrollerConfig {
   label: string;
   enabled: boolean;
   order: number;
-  // Books per row. The shelf fetches `limit * rows`, capped at DASHBOARD_SCROLLER_MAX_LIMIT.
+  /**
+   * Books per row. The shelf fetches `limit * rows`, capped at `DASHBOARD_SCROLLER_MAX_LIMIT`.
+   * `DASHBOARD_SCROLLER_LIMIT_ALL` (0) means fetch up to that ceiling regardless of rows.
+   */
   limit: number;
   rows: number;
   smartScopeId?: number;

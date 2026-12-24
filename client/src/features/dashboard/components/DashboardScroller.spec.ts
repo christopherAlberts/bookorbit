@@ -296,10 +296,24 @@ describe('DashboardScroller', () => {
     expect(mockUseDashboardScroller).toHaveBeenCalledWith('recently-added', 40, undefined)
   })
 
-  it('never requests more books than the server accepts', () => {
+  it('requests the product of books-per-row and rows when under the ceiling', () => {
     mountScroller({ type: 'recently-added', rows: 3, limit: 20 })
 
-    expect(mockUseDashboardScroller).toHaveBeenCalledWith('recently-added', 50, undefined)
+    expect(mockUseDashboardScroller).toHaveBeenCalledWith('recently-added', 60, undefined)
+  })
+
+  it('never requests more books than the server accepts', async () => {
+    const { DASHBOARD_SCROLLER_MAX_LIMIT } = await import('@bookorbit/types')
+    mountScroller({ type: 'recently-added', rows: 3, limit: 200 })
+
+    expect(mockUseDashboardScroller).toHaveBeenCalledWith('recently-added', DASHBOARD_SCROLLER_MAX_LIMIT, undefined)
+  })
+
+  it('requests the full server ceiling when the shelf limit is All', async () => {
+    const { DASHBOARD_SCROLLER_LIMIT_ALL, DASHBOARD_SCROLLER_MAX_LIMIT } = await import('@bookorbit/types')
+    mountScroller({ type: 'completed', rows: 1, limit: DASHBOARD_SCROLLER_LIMIT_ALL })
+
+    expect(mockUseDashboardScroller).toHaveBeenCalledWith('completed', DASHBOARD_SCROLLER_MAX_LIMIT, undefined)
   })
 
   it('requests only what a capped mobile shelf can render', () => {

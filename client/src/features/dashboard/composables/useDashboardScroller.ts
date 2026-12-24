@@ -2,6 +2,7 @@ import { onMounted, ref } from 'vue'
 
 import {
   DASHBOARD_SCROLLER_BATCH_MAX,
+  DASHBOARD_SCROLLER_DEFAULT_LIMIT,
   type BookCard,
   type ScrollerType,
   type DashboardScrollerBatchRequest,
@@ -85,7 +86,7 @@ async function loadDownloadedAudiobooks(limit: number): Promise<BookCard[]> {
     .map((record) => record.card)
 }
 
-export function useDashboardScroller(type: ScrollerType, limit = 20, smartScopeId?: number) {
+export function useDashboardScroller(type: ScrollerType, limit = DASHBOARD_SCROLLER_DEFAULT_LIMIT, smartScopeId?: number) {
   const books = ref<BookCard[]>([])
   const loading = ref(true)
   const error = ref(false)
