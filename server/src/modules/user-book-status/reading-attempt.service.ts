@@ -416,7 +416,14 @@ export class ReadingAttemptService {
   async importExternalRead(
     userId: number,
     bookId: number,
-    input: { provider: 'hardcover'; externalId: string; startedOn: string | null; endedOn: string | null },
+    input: {
+      provider: 'hardcover';
+      externalId: string;
+      startedOn: string | null;
+      endedOn: string | null;
+      /** When omitted, closed rows with an end date complete and open rows without one stay active or abandon. */
+      outcome?: ReadingAttemptOutcome;
+    },
   ): Promise<void> {
     this.validateDates(input.startedOn, input.endedOn);
     const changed = await this.repo.transaction(async (tx) => {
@@ -425,13 +432,33 @@ export class ReadingAttemptService {
       if (existing) {
         const patch = {
           ...(existing.startedOn === null && input.startedOn !== null ? { startedOn: input.startedOn } : {}),
-          ...(existing.endedOn === null && input.endedOn !== null ? { endedOn: input.endedOn, outcome: 'completed' as const } : {}),
+          ...(existing.endedOn === null && input.endedOn !== null
+            ? { endedOn: input.endedOn, outcome: (input.outcome ?? 'completed') as ReadingAttemptOutcome }
+            : {}),
+          ...(input.outcome && existing.outcome !== input.outcome ? { outcome: input.outcome } : {}),
         };
         if (Object.keys(patch).length === 0) return false;
         return (await this.repo.update(tx, userId, bookId, existing.id, patch)) !== null;
       }
-      const active = input.endedOn === null ? await this.repo.findActive(tx, userId, bookId) : null;
-      if (input.endedOn === null && !active) {
+      const closedOutcome = input.outcome ?? (input.endedOn ? 'completed' : null);
+      // Status-only Hardcover Read rows often have no finish date. Callers pass outcome='completed'
+      // so we seed a closed hardcover attempt instead of an active one that updateManual would later
+      // close as origin='manual'.
+      if (closedOutcome) {
+        await this.repo.create(tx, {
+          userId,
+          bookId,
+          startedOn: input.startedOn,
+          endedOn: input.endedOn,
+          outcome: closedOutcome,
+          origin: 'hardcover',
+          externalProvider: input.provider,
+          externalId: input.externalId,
+        });
+        return true;
+      }
+      const active = await this.repo.findActive(tx, userId, bookId);
+      if (!active) {
         await this.repo.createActive(tx, {
           userId,
           bookId,
@@ -446,7 +473,7 @@ export class ReadingAttemptService {
           bookId,
           startedOn: input.startedOn,
           endedOn: input.endedOn,
-          outcome: input.endedOn ? 'completed' : 'abandoned',
+          outcome: 'abandoned',
           origin: 'hardcover',
           externalProvider: input.provider,
           externalId: input.externalId,

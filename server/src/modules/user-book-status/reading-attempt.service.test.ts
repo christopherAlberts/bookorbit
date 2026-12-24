@@ -559,6 +559,26 @@ describe('ReadingAttemptService', () => {
     expect(row.endedOn).toBe('2025-01-10');
   });
 
+  it('seeds a closed hardcover completed attempt when outcome is provided without an end date', async () => {
+    await service.importExternalRead(1, 10, {
+      provider: 'hardcover',
+      externalId: 'user-book:1000',
+      startedOn: '2024-01-02',
+      endedOn: null,
+      outcome: 'completed',
+    });
+
+    expect(fake.rows).toHaveLength(1);
+    expect(fake.rows[0]).toMatchObject({
+      startedOn: '2024-01-02',
+      endedOn: null,
+      outcome: 'completed',
+      origin: 'hardcover',
+      externalProvider: 'hardcover',
+      externalId: 'user-book:1000',
+    });
+  });
+
   describe('closing an attempt that a skewed device clock started in the future', () => {
     it('ends a completed attempt on its own start date instead of an earlier today', async () => {
       const active = await fake.repo.createActive({}, { userId: 1, bookId: 10, startedOn: '2026-11-01', origin: 'kobo' });

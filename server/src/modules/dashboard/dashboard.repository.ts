@@ -6,7 +6,17 @@ import { BOOK_FORMATS, isAudioFormat, type ContentFilterRules, type ReadStatus }
 import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
 import * as schema from '../../db/schema';
-import { audiobookProgress, bookFiles, bookMetadata, books, readingAttempts, readingProgress, userBookStatus } from '../../db/schema';
+import {
+  audiobookProgress,
+  bookFiles,
+  bookMetadata,
+  books,
+  hardcoverBookState,
+  readingAttempts,
+  readingProgress,
+  readingSessions,
+  userBookStatus,
+} from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { excludeAudioOnlyBooks } from '../../common/utils/audio-only-book-sql.utils';
 import { seriesIndexSortKey, seriesOrderRank, seriesVolumeSortKey } from '../../common/utils/series-index-sql.utils';
@@ -35,30 +45,64 @@ function selectionClauses(options: ScrollerSelectionOptions): SQL[] {
 }
 
 /**
- * Shelf criterion for "Completed in BookOrbit": local `read` rows that were finished in this app.
+ * Shelf criterion for "Completed in BookOrbit": local `read` rows finished in this app.
  *
- * - `source = 'auto'`: progress-derived completion (ebook/audiobook finish threshold).
- * - non-Hardcover completed attempt: includes BookOrbit/Kobo/KOReader finishes and an in-app
- *   manual Mark as Read (`origin = 'manual'`).
+ * Include when any of:
+ * - `source = 'auto'` (progress finish; live books 585/586)
+ * - completed attempt with origin in bookorbit/kobo/koreader/migration
+ * - completed attempt with origin = 'manual' that is not a Hardcover status-pull ghost
  *
- * Hardcover import/pull sync writes `source = 'manual'` plus `origin = 'hardcover'` attempts only,
- * so those rows stay off this shelf. The top Completed widget still counts every local `read` via
- * `countCompletedBooksBreakdown` and adds unmatched Hardcover Read separately.
+ * Hardcover import historically called `updateManual` after missing/empty per-read history, which
+ * invented `origin = 'manual'` completed attempts with `finished_at` null, no `reading_sessions`,
+ * and `hardcover_book_state.last_synced_status = 'read'`. Those ghosts are excluded here so live
+ * libraries show app finishes only, without a DB backfill. Future imports seed `origin =
+ * 'hardcover'` before `updateManual` so they never match the manual branch.
  *
- * Raw SQL keeps the exists subquery correlated (same pattern as random-shelf discovery filters)
- * without a second `db.select()` that unit-test mocks would also capture.
+ * The top Completed widget still uses `countCompletedBooksBreakdown` (every local `read`) plus
+ * unmatched Hardcover Read.
  */
 function completedInBookOrbitPredicate(): SQL {
-  const localCompletedAttempt = sql`exists (
+  const appOrDeviceAttempt = sql`exists (
     select 1
     from ${readingAttempts}
     where ${readingAttempts.userId} = ${userBookStatus.userId}
       and ${readingAttempts.bookId} = ${userBookStatus.bookId}
       and ${readingAttempts.outcome} = 'completed'
       and ${readingAttempts.deletedAt} is null
-      and ${readingAttempts.origin} <> 'hardcover'
+      and ${readingAttempts.origin} in ('bookorbit', 'kobo', 'koreader', 'migration')
   )`;
-  return or(eq(userBookStatus.source, 'auto'), localCompletedAttempt)!;
+
+  const hardcoverStatusPullGhost = sql`(
+    ${userBookStatus.finishedAt} is null
+    and exists (
+      select 1
+      from ${hardcoverBookState}
+      where ${hardcoverBookState.userId} = ${userBookStatus.userId}
+        and ${hardcoverBookState.bookId} = ${userBookStatus.bookId}
+        and ${hardcoverBookState.lastSyncedStatus} = 'read'
+    )
+    and not exists (
+      select 1
+      from ${readingSessions}
+      where ${readingSessions.userId} = ${userBookStatus.userId}
+        and ${readingSessions.bookId} = ${userBookStatus.bookId}
+    )
+  )`;
+
+  const inAppManualMark = sql`(
+    exists (
+      select 1
+      from ${readingAttempts}
+      where ${readingAttempts.userId} = ${userBookStatus.userId}
+        and ${readingAttempts.bookId} = ${userBookStatus.bookId}
+        and ${readingAttempts.outcome} = 'completed'
+        and ${readingAttempts.deletedAt} is null
+        and ${readingAttempts.origin} = 'manual'
+    )
+    and not ${hardcoverStatusPullGhost}
+  )`;
+
+  return or(eq(userBookStatus.source, 'auto'), appOrDeviceAttempt, inAppManualMark)!;
 }
 
 @Injectable()

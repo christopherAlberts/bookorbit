@@ -143,9 +143,9 @@ export class DashboardService {
    * Deduplicated Completed summary for the dashboard header widget. Local scope counts every local
    * `read` row in accessible non-private libraries (including Hardcover-imported status), then adds
    * unmatched Hardcover Read. This is intentionally broader than the Completed in BookOrbit shelf,
-   * which only lists app-finished books. Hardcover-only Read books reuse `unmatchedCounts` from the
-   * From Hardcover shelf cache so locked private-library matches stay private and are never
-   * double-counted.
+   * which excludes Hardcover status-pull ghosts and only lists app-finished books. Hardcover-only
+   * Read books reuse `unmatchedCounts` from the From Hardcover shelf cache so locked
+   * private-library matches stay private and are never double-counted.
    */
   async getCompletedCount(user: RequestUser): Promise<DashboardCompletedCountResponse> {
     const startedAt = Date.now();

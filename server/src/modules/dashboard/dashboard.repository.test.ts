@@ -91,13 +91,17 @@ describe('DashboardRepository', () => {
     expect(listChain.innerJoin.mock.calls[0]?.[0]).toBe(userBookStatus);
     expect(joinValues).toEqual(expect.arrayContaining([55]));
     expect(whereQuery.params).toEqual(expect.arrayContaining([9, 3, 'present', 'read', 'auto']));
-    // App-finished books (source=auto) and non-Hardcover completed attempts are included;
-    // Hardcover-imported read rows with only origin=hardcover attempts are excluded.
+    // Auto progress finishes and BookOrbit/device attempts are included. Hardcover status-pull
+    // ghosts (manual origin + null finished_at + no sessions + hardcover last_synced read) and
+    // origin=hardcover attempts are excluded.
     expect(whereSql).toContain('"user_book_status"."status" = $');
     expect(whereSql).toContain('"user_book_status"."source" = $');
     expect(whereSql).toMatch(/exists \( select 1 from "reading_attempts"/);
     expect(whereSql).toContain(`"reading_attempts"."outcome" = 'completed'`);
-    expect(whereSql).toContain(`"reading_attempts"."origin" <> 'hardcover'`);
+    expect(whereSql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
+    expect(whereSql).toContain(`"reading_attempts"."origin" = 'manual'`);
+    expect(whereSql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
+    expect(whereSql).toMatch(/not exists \( select 1 from "reading_sessions"/);
     expect(listChain.orderBy).toHaveBeenCalledTimes(1);
     expect(listChain.limit).toHaveBeenCalledWith(8);
   });
@@ -116,8 +120,8 @@ describe('DashboardRepository', () => {
     const whereQuery = new PgDialect().sqlToQuery(countChain.where.mock.calls[0]?.[0] as SQL);
     expect(whereQuery.params).toEqual(expect.arrayContaining([2, 'present', 'read', 'auto']));
     expect(whereSql).toMatch(/exists \( select 1 from "reading_attempts"/);
-    expect(whereSql).toContain(`"reading_attempts"."outcome" = 'completed'`);
-    expect(whereSql).toContain(`"reading_attempts"."origin" <> 'hardcover'`);
+    expect(whereSql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
+    expect(whereSql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
     expect(readingAttempts).toBeTruthy();
   });
 
