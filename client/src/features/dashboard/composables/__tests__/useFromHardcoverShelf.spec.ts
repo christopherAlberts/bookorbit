@@ -68,6 +68,7 @@ function readyResponse(overrides: Partial<HardcoverUnmatchedBooksResponse> = {})
       }),
     ],
     counts: { all: 3, want_to_read: 1, reading: 0, read: 1, on_hold: 1, abandoned: 0 },
+    unmatchedCounts: { all: 2, want_to_read: 1, reading: 0, read: 0, on_hold: 1, abandoned: 0 },
     cachedAt: '2026-03-23T00:00:00.000Z',
     stale: false,
     error: null,
@@ -124,6 +125,7 @@ describe('useFromHardcoverShelf', () => {
           }),
         ],
         counts: { all: 1, want_to_read: 0, reading: 0, read: 1, on_hold: 0, abandoned: 0 },
+        unmatchedCounts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
       }),
     )
 

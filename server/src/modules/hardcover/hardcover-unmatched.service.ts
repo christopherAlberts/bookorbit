@@ -179,6 +179,7 @@ export class HardcoverUnmatchedService {
         state: 'error',
         books: [],
         counts: { ...EMPTY_COUNTS },
+        unmatchedCounts: { ...EMPTY_COUNTS },
         cachedAt: null,
         stale: false,
         error: 'Hardcover is temporarily unavailable.',
@@ -195,6 +196,7 @@ export class HardcoverUnmatchedService {
       state,
       books: [],
       counts: { ...EMPTY_COUNTS },
+      unmatchedCounts: { ...EMPTY_COUNTS },
       cachedAt: null,
       stale: false,
       error: null,
@@ -208,38 +210,55 @@ export class HardcoverUnmatchedService {
       return this.staticState('unconfigured');
     }
 
-    // Only unlocked / accessible libraries may contribute an In Library indicator.
-    // Locked password-protected libraries must never reveal local ownership on this shelf.
-    const [hardcoverBooks, unlockedLibraryIds] = await Promise.all([
+    // Unlocked libraries only may set matchedBookId (In Library). Locked private libraries must
+    // never reveal ownership on the shelf, but they still count as matched for Completed dedup.
+    const [hardcoverBooks, unlockedLibraryIds, matchLibraryIds] = await Promise.all([
       this.fetchAllUserBooks(user.id, token),
       this.libraryService.findAccessibleLibraryIds(user, true),
+      this.libraryService.findAccessibleLibraryIds(user, false),
     ]);
 
-    const localBooks = await this.repo.findImportCandidateBooks(user.id, unlockedLibraryIds, undefined);
-    const states = await this.repo.findBookStatesByBookIds(
-      user.id,
-      localBooks.map((book) => book.bookId),
-    );
-    const indexes = this.buildIndexes(localBooks, states);
+    const [unlockedIndexes, lockedInclusiveIndexes] = await Promise.all([
+      this.buildIndexesForLibraries(user.id, unlockedLibraryIds),
+      sameLibraryIds(unlockedLibraryIds, matchLibraryIds) ? Promise.resolve(null) : this.buildIndexesForLibraries(user.id, matchLibraryIds),
+    ]);
 
     const shelfBooks: HardcoverUnmatchedBook[] = [];
+    const unmatchedBooks: HardcoverUnmatchedBook[] = [];
     for (const hardcoverBook of hardcoverBooks) {
       const status = STATUS_MAP[hardcoverBook.status_id];
       if (!status) continue;
-      const matchedBookId = await this.findLocalMatch(hardcoverBook, indexes);
-      shelfBooks.push(this.toShelfBook(hardcoverBook, status, matchedBookId));
+
+      const matchedBookId = await this.findLocalMatch(hardcoverBook, unlockedIndexes);
+      const matchedAnywhere =
+        matchedBookId != null || (lockedInclusiveIndexes != null && (await this.findLocalMatch(hardcoverBook, lockedInclusiveIndexes)) != null);
+
+      const shelfBook = this.toShelfBook(hardcoverBook, status, matchedBookId);
+      shelfBooks.push(shelfBook);
+      if (!matchedAnywhere) unmatchedBooks.push(shelfBook);
     }
 
     const counts = countByStatus(shelfBooks);
+    const unmatchedCounts = countByStatus(unmatchedBooks);
     const cachedAt = new Date().toISOString();
     return {
       state: shelfBooks.length === 0 ? 'empty' : 'ready',
       books: shelfBooks,
       counts,
+      unmatchedCounts,
       cachedAt,
       stale: false,
       error: null,
     };
+  }
+
+  private async buildIndexesForLibraries(userId: number, libraryIds: number[]): Promise<LocalIndexes> {
+    const localBooks = await this.repo.findImportCandidateBooks(userId, libraryIds, undefined);
+    const states = await this.repo.findBookStatesByBookIds(
+      userId,
+      localBooks.map((book) => book.bookId),
+    );
+    return this.buildIndexes(localBooks, states);
   }
 
   private async fetchAllUserBooks(userId: number, token: string): Promise<HardcoverShelfUserBook[]> {
@@ -353,6 +372,12 @@ function countByStatus(books: HardcoverUnmatchedBook[]): HardcoverUnmatchedBooks
   counts.all = books.length;
   for (const book of books) counts[book.status] += 1;
   return counts;
+}
+
+function sameLibraryIds(left: number[], right: number[]): boolean {
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every((id) => rightSet.has(id));
 }
 
 function uniqueCandidate(candidates: HardcoverImportLocalBook[] | undefined): HardcoverImportLocalBook | null {

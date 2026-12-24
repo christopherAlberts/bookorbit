@@ -142,8 +142,8 @@ export class DashboardService {
   /**
    * Deduplicated Completed summary for the dashboard header widget. Local scope matches the
    * Completed shelf (accessible non-private libraries), without loading cover cards or applying a
-   * shelf limit. Hardcover-only Read books reuse the unmatched-shelf matcher/cache so locked
-   * libraries stay private while still preventing double counts.
+   * shelf limit. Hardcover-only Read books reuse `unmatchedCounts` from the From Hardcover shelf
+   * cache so locked private-library matches stay private and are never double-counted.
    */
   async getCompletedCount(user: RequestUser): Promise<DashboardCompletedCountResponse> {
     const startedAt = Date.now();
@@ -167,13 +167,15 @@ export class DashboardService {
 
   private async resolveHardcoverCompletedContribution(user: RequestUser) {
     try {
-      // Reuses the From Hardcover shelf cache and matcher (locked libraries included for match-only).
+      // Reuses the From Hardcover shelf cache. Full `counts` include matched titles for the shelf UI;
+      // Completed dedup must use `unmatchedCounts` so locked private-library matches stay silent
+      // (never leaked as In Library) and are never double-counted as Hardcover-only.
       const unmatched = await this.hardcoverUnmatchedService.getUnmatchedBooks(user);
       const state = hardcoverStateFromUnmatched(unmatched.state);
       if (state === 'unconfigured' || state === 'disabled' || state === 'error') {
         return { state, onlyCount: 0 };
       }
-      return { state, onlyCount: unmatched.counts.read };
+      return { state, onlyCount: unmatched.unmatchedCounts.read };
     } catch (err) {
       const errorClass = err instanceof Error ? err.constructor.name : 'Error';
       const error = sanitizeLogValue(err instanceof Error ? err.message : String(err));

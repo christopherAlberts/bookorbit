@@ -7,10 +7,13 @@ import { type FromHardcoverSort, loadFromHardcoverSort, persistFromHardcoverSort
 export type FromHardcoverFilter = 'all' | HardcoverUnmatchedShelfStatus
 export type { FromHardcoverSort }
 
+const EMPTY_COUNTS = { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 }
+
 const EMPTY_RESPONSE: HardcoverUnmatchedBooksResponse = {
   state: 'unconfigured',
   books: [],
-  counts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
+  counts: { ...EMPTY_COUNTS },
+  unmatchedCounts: { ...EMPTY_COUNTS },
   cachedAt: null,
   stale: false,
   error: null,
