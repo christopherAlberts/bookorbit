@@ -6,13 +6,15 @@ import type {
   OfflineAudiobookStorageSummary,
   OfflineAudiobookStatus,
 } from '@bookorbit/types'
-import { api } from '@/lib/api'
+import { i18n } from '@/i18n'
+import { api, getValidToken, NetworkError } from '@/lib/api'
 import { createUuid } from '@/lib/uuid'
 import { audiobookAssetCacheKey, audiobookCoverCacheKey, OFFLINE_AUDIOBOOK_CACHE_NAME } from './byte-range'
 import { deleteOfflineBook, getOfflineBook, listOfflineBooks, listReadyOfflineBooks, putOfflineBook } from './offline-db'
+import { acquireOfflineSaveWakeLock, releaseOfflineSaveWakeLock } from './offline-wake-lock'
 
 export class OfflineStorageError extends Error {
-  readonly code: 'quota' | 'network' | 'cancelled' | 'unavailable' | 'unknown'
+  readonly code: 'quota' | 'network' | 'interrupted' | 'cancelled' | 'unavailable' | 'unknown'
 
   constructor(code: OfflineStorageError['code'], message: string) {
     super(message)
@@ -34,6 +36,12 @@ type ProgressListener = (update: OfflineDownloadProgress) => void
 
 const listeners = new Set<ProgressListener>()
 const abortControllers = new Map<number, AbortController>()
+
+const PROGRESS_EMIT_MIN_MS = 100
+const TRANSIENT_RETRY_DELAYS_MS = [500, 1500, 3500] as const
+
+/** Headers safe to keep when reconstructing a Response for Cache Storage. */
+const CACHE_RESPONSE_HEADER_ALLOWLIST = new Set(['content-type', 'etag', 'last-modified', 'accept-ranges', 'cache-control'])
 
 function emit(update: OfflineDownloadProgress) {
   for (const listener of listeners) listener(update)
@@ -57,6 +65,44 @@ function isQuotaError(error: unknown): boolean {
   return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED'
 }
 
+/** True when a Cache.put / fetch failure looks like a transient drop (screen lock, brief offline). */
+export function isTransientDownloadError(error: unknown): boolean {
+  if (error instanceof OfflineStorageError) {
+    return error.code === 'network' || error.code === 'interrupted'
+  }
+  if (error instanceof NetworkError) return true
+  if (!error || typeof error !== 'object') return false
+  const name = (error as { name?: string }).name ?? ''
+  const message = String((error as { message?: string }).message ?? '')
+  if (name === 'AbortError') return false
+  if (/Cache\.put\(\)\s+encountered a network error/i.test(message)) return true
+  if (/Failed to execute 'put' on 'Cache'/i.test(message)) return true
+  if (/Failed to fetch|NetworkError|network error|Load failed|The network connection was lost/i.test(message)) return true
+  if (name === 'TypeError' && /fetch|network|load failed/i.test(message)) return true
+  return false
+}
+
+/** Map thrown errors to a stable Offline code + localized user-facing message. */
+export function classifyOfflineDownloadError(error: unknown): { code: OfflineStorageError['code']; message: string } {
+  if (error instanceof OfflineStorageError) {
+    return { code: error.code, message: error.message }
+  }
+  if (isQuotaError(error)) {
+    return { code: 'quota', message: i18n.global.t('book.offline.quotaError') }
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  if (/Cache\.put\(\)\s+encountered a network error/i.test(message) || /Failed to execute 'put' on 'Cache'/i.test(message)) {
+    return { code: 'interrupted', message: i18n.global.t('book.offline.downloadInterrupted') }
+  }
+  if (error instanceof NetworkError || isTransientDownloadError(error)) {
+    return { code: 'interrupted', message: i18n.global.t('book.offline.downloadInterrupted') }
+  }
+  return {
+    code: 'unknown',
+    message: message || i18n.global.t('book.offline.saveFailed'),
+  }
+}
+
 async function requestPersistentStorage(): Promise<boolean> {
   try {
     if (typeof navigator === 'undefined' || !navigator.storage?.persist) return false
@@ -68,6 +114,22 @@ async function requestPersistentStorage(): Promise<boolean> {
 
 function nowIso(): string {
   return new Date().toISOString()
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new OfflineStorageError('cancelled', 'Download cancelled'))
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      reject(new OfflineStorageError('cancelled', 'Download cancelled'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function cardFromDetail(detail: BookDetail, manifest: AudiobookManifest): BookCard {
@@ -113,8 +175,6 @@ function cardFromDetail(detail: BookDetail, manifest: AudiobookManifest): BookCa
 
 type ByteProgressCallback = (loadedInPart: number, partTotal: number | null) => void
 
-const PROGRESS_EMIT_MIN_MS = 100
-
 /** Count bytes into Cache Storage without buffering the whole body in memory. */
 function pipeBodyWithByteCount(
   body: ReadableStream<Uint8Array>,
@@ -140,12 +200,27 @@ function pipeBodyWithByteCount(
   })
 }
 
-async function putCachedResponse(cache: Cache, requestUrl: string, response: Response, onBytes?: ByteProgressCallback): Promise<number> {
-  const headers = new Headers(response.headers)
+/**
+ * Build Cache Storage response headers without hop-by-hop / encoding fields that can make
+ * Cache.put() fail on mobile browsers when the body is a JS ReadableStream (decoded body with
+ * Content-Encoding still set, Transfer-Encoding, mismatched Content-Length, etc.).
+ */
+export function buildCacheResponseHeaders(source: Headers, bodyByteLength: number | null): Headers {
+  const headers = new Headers()
+  for (const name of CACHE_RESPONSE_HEADER_ALLOWLIST) {
+    const value = source.get(name)
+    if (value) headers.set(name, value)
+  }
   if (!headers.has('Accept-Ranges')) headers.set('Accept-Ranges', 'bytes')
   headers.set('Cache-Control', 'private, max-age=31536000, immutable')
+  if (bodyByteLength != null && bodyByteLength >= 0) {
+    headers.set('Content-Length', String(bodyByteLength))
+  }
+  return headers
+}
 
-  const lengthHeader = headers.get('Content-Length')
+async function putCachedResponse(cache: Cache, requestUrl: string, response: Response, onBytes?: ByteProgressCallback): Promise<number> {
+  const lengthHeader = response.headers.get('Content-Length')
   const knownLength = lengthHeader != null && Number.isFinite(Number(lengthHeader)) && Number(lengthHeader) > 0 ? Number(lengthHeader) : null
   const report: ByteProgressCallback = onBytes ?? (() => {})
 
@@ -161,18 +236,61 @@ async function putCachedResponse(cache: Cache, requestUrl: string, response: Res
       },
       knownLength,
     )
-    await cache.put(requestUrl, new Response(streamed, { status: 200, statusText: 'OK', headers }))
+    const headers = buildCacheResponseHeaders(response.headers, knownLength)
+    try {
+      await cache.put(requestUrl, new Response(streamed, { status: 200, statusText: 'OK', headers }))
+    } catch (error) {
+      await cache.delete(requestUrl).catch(() => false)
+      throw error
+    }
     return knownLength ?? counted
   }
 
   const blob = await response.blob()
   report(blob.size, knownLength ?? blob.size)
-  if (!headers.has('Content-Length')) headers.set('Content-Length', String(blob.size))
-  await cache.put(requestUrl, new Response(blob, { status: 200, statusText: 'OK', headers }))
+  const headers = buildCacheResponseHeaders(response.headers, blob.size)
+  try {
+    await cache.put(requestUrl, new Response(blob, { status: 200, statusText: 'OK', headers }))
+  } catch (error) {
+    await cache.delete(requestUrl).catch(() => false)
+    throw error
+  }
   return blob.size
 }
 
+/** True when Cache Storage already holds a complete copy of this asset. */
+export async function isCompleteCachedAsset(
+  cache: Cache,
+  requestUrl: string,
+  expectedSizeBytes: number | null | undefined,
+): Promise<{ complete: boolean; size: number }> {
+  const match = await cache.match(requestUrl)
+  if (!match) return { complete: false, size: 0 }
+
+  const lengthHeader = match.headers.get('Content-Length')
+  const headerSize = lengthHeader != null && Number.isFinite(Number(lengthHeader)) ? Number(lengthHeader) : null
+
+  if (expectedSizeBytes != null && expectedSizeBytes > 0) {
+    if (headerSize != null && headerSize === expectedSizeBytes) {
+      return { complete: true, size: expectedSizeBytes }
+    }
+    // Header missing or mismatched: verify via Blob.size (does not load bytes into JS heap).
+    const blob = await match.blob()
+    if (blob.size === expectedSizeBytes) return { complete: true, size: blob.size }
+    await cache.delete(requestUrl).catch(() => false)
+    return { complete: false, size: 0 }
+  }
+
+  if (headerSize != null && headerSize > 0) return { complete: true, size: headerSize }
+  const blob = await match.blob()
+  if (blob.size > 0) return { complete: true, size: blob.size }
+  await cache.delete(requestUrl).catch(() => false)
+  return { complete: false, size: 0 }
+}
+
 async function downloadAsset(cache: Cache, bookId: number, assetId: string, signal: AbortSignal, onBytes?: ByteProgressCallback): Promise<number> {
+  // Proactive refresh so a multi-part save longer than the access-token TTL does not 401 mid-way.
+  await getValidToken()
   const url = audiobookAssetCacheKey(bookId, assetId)
   const response = await api(url, { signal })
   if (!response.ok) {
@@ -181,7 +299,36 @@ async function downloadAsset(cache: Cache, bookId: number, assetId: string, sign
   return putCachedResponse(cache, url, response, onBytes)
 }
 
+async function downloadAssetWithRetry(
+  cache: Cache,
+  bookId: number,
+  assetId: string,
+  signal: AbortSignal,
+  onBytes?: ByteProgressCallback,
+): Promise<number> {
+  let lastError: unknown
+  for (let attempt = 0; attempt <= TRANSIENT_RETRY_DELAYS_MS.length; attempt++) {
+    if (signal.aborted) throw new OfflineStorageError('cancelled', 'Download cancelled')
+    try {
+      return await downloadAsset(cache, bookId, assetId, signal, onBytes)
+    } catch (error) {
+      lastError = error
+      if (signal.aborted || (error instanceof OfflineStorageError && error.code === 'cancelled')) {
+        throw new OfflineStorageError('cancelled', 'Download cancelled')
+      }
+      if (isQuotaError(error)) throw error
+      const canRetry = attempt < TRANSIENT_RETRY_DELAYS_MS.length && isTransientDownloadError(error)
+      if (!canRetry) throw error
+      // Drop a corrupt/partial entry for this asset before retrying the same URL.
+      await cache.delete(audiobookAssetCacheKey(bookId, assetId)).catch(() => false)
+      await sleep(TRANSIENT_RETRY_DELAYS_MS[attempt]!, signal)
+    }
+  }
+  throw lastError
+}
+
 async function downloadCover(cache: Cache, bookId: number, signal: AbortSignal, onBytes?: ByteProgressCallback): Promise<number> {
+  await getValidToken()
   const url = audiobookCoverCacheKey(bookId)
   const response = await api(`/api/v1/books/${bookId}/cover`, { signal })
   if (!response.ok) return 0
@@ -224,9 +371,16 @@ export async function hasReadyOfflineCopy(bookId: number, userId?: number | null
   return record?.status === 'ready'
 }
 
-async function clearPartialDownloadArtifacts(bookId: number, existing: OfflineAudiobookRecord): Promise<void> {
+async function clearAllDownloadArtifacts(bookId: number, existing: OfflineAudiobookRecord): Promise<void> {
   const assetIds = existing.manifest.assets.map((asset) => asset.assetId)
   await removeCachedBook(bookId, assetIds)
+}
+
+/** Remove only one asset URL (the part that failed or was interrupted). Completed parts stay cached. */
+async function clearSingleAssetArtifact(bookId: number, assetId: string): Promise<void> {
+  if (typeof caches === 'undefined') return
+  const cache = await openOfflineCache()
+  await cache.delete(audiobookAssetCacheKey(bookId, assetId))
 }
 
 export async function cancelOfflineDownload(bookId: number): Promise<void> {
@@ -238,7 +392,7 @@ export async function cancelOfflineDownload(bookId: number): Promise<void> {
   if (!existing) return
   if (existing.status === 'ready') return
 
-  await clearPartialDownloadArtifacts(bookId, existing)
+  await clearAllDownloadArtifacts(bookId, existing)
 
   const updated: OfflineAudiobookRecord = {
     ...existing,
@@ -295,6 +449,7 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
   }
 
   await requestPersistentStorage()
+  await acquireOfflineSaveWakeLock()
 
   const bytesTotal = manifest.assets.reduce((sum, asset) => sum + (asset.sizeBytes ?? 0), 0)
   const savedAt = nowIso()
@@ -330,6 +485,7 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
 
   const controller = new AbortController()
   abortControllers.set(bookId, controller)
+  let failedAssetId: string | null = null
 
   try {
     const cache = await openOfflineCache()
@@ -384,8 +540,18 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
         throw new OfflineStorageError('cancelled', 'Download cancelled')
       }
       const asset = assets[index]!
+      const assetUrl = audiobookAssetCacheKey(bookId, asset.assetId)
+      const cached = await isCompleteCachedAsset(cache, assetUrl, asset.sizeBytes)
+      if (cached.complete) {
+        bytesDownloaded += cached.size
+        effectiveTotal = Math.max(effectiveTotal, bytesDownloaded)
+        await persistCheckpoint(true)
+        continue
+      }
+
+      failedAssetId = asset.assetId
       const baseBytes = bytesDownloaded
-      const partBytes = await downloadAsset(cache, bookId, asset.assetId, controller.signal, (loadedInPart, partTotal) => {
+      const partBytes = await downloadAssetWithRetry(cache, bookId, asset.assetId, controller.signal, (loadedInPart, partTotal) => {
         bytesDownloaded = baseBytes + loadedInPart
         if (partTotal != null && partTotal > 0) {
           const remainingKnown = assets.slice(index + 1).reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0)
@@ -397,18 +563,25 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
       })
       bytesDownloaded = baseBytes + partBytes
       effectiveTotal = Math.max(effectiveTotal, bytesDownloaded)
+      failedAssetId = null
       // Persist on each part boundary so a reload can resume metadata, without writing every chunk.
       await persistCheckpoint(true)
     }
 
     if (record.hasCover) {
       try {
-        const baseBytes = bytesDownloaded
-        const coverBytes = await downloadCover(cache, bookId, controller.signal, (loadedInPart) => {
-          bytesDownloaded = baseBytes + loadedInPart
-          emitLive(false)
-        })
-        bytesDownloaded = baseBytes + coverBytes
+        const coverUrl = audiobookCoverCacheKey(bookId)
+        const coverCached = await isCompleteCachedAsset(cache, coverUrl, null)
+        if (!coverCached.complete) {
+          const baseBytes = bytesDownloaded
+          const coverBytes = await downloadCover(cache, bookId, controller.signal, (loadedInPart) => {
+            bytesDownloaded = baseBytes + loadedInPart
+            emitLive(false)
+          })
+          bytesDownloaded = baseBytes + coverBytes
+        } else {
+          bytesDownloaded += coverCached.size
+        }
       } catch {
         // Cover is optional for playback; keep the audio download.
       }
@@ -433,9 +606,8 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
     })
     return record
   } catch (error) {
-    await clearPartialDownloadArtifacts(bookId, record)
-
     if (controller.signal.aborted || (error instanceof OfflineStorageError && error.code === 'cancelled')) {
+      await clearAllDownloadArtifacts(bookId, record)
       const cancelled: OfflineAudiobookRecord = {
         ...record,
         status: 'cancelled',
@@ -455,34 +627,51 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
       throw new OfflineStorageError('cancelled', 'Download cancelled')
     }
 
-    const code = isQuotaError(error) ? 'quota' : error instanceof OfflineStorageError ? error.code : 'unknown'
-    const message =
-      code === 'quota'
-        ? 'Not enough browser storage to save this audiobook offline'
-        : error instanceof Error
-          ? error.message
-          : 'Offline download failed'
+    // Transient / hard failure: drop only the incomplete current part so retries keep finished ones.
+    if (failedAssetId) {
+      await clearSingleAssetArtifact(bookId, failedAssetId)
+    }
+
+    const classified = classifyOfflineDownloadError(error)
+    const preservedBytes = await measureCompletedBytes(bookId, record.manifest)
+    const progress = record.bytesTotal > 0 ? Math.min(99, Math.max(0, Math.round((preservedBytes / record.bytesTotal) * 100))) : 0
 
     const failed: OfflineAudiobookRecord = {
       ...record,
       status: 'error',
-      progress: 0,
-      bytesDownloaded: 0,
-      errorMessage: message,
+      progress,
+      bytesDownloaded: preservedBytes,
+      errorMessage: classified.message,
       updatedAt: nowIso(),
     }
     await putOfflineBook(failed)
     emit({
       bookId,
       status: 'error',
-      progress: 0,
-      bytesDownloaded: 0,
+      progress,
+      bytesDownloaded: preservedBytes,
       bytesTotal: failed.bytesTotal,
-      errorMessage: message,
+      errorMessage: classified.message,
     })
-    throw new OfflineStorageError(code, message)
+    throw new OfflineStorageError(classified.code, classified.message)
   } finally {
     abortControllers.delete(bookId)
+    releaseOfflineSaveWakeLock()
+  }
+}
+
+async function measureCompletedBytes(bookId: number, manifest: AudiobookManifest): Promise<number> {
+  if (typeof caches === 'undefined') return 0
+  try {
+    const cache = await openOfflineCache()
+    let total = 0
+    for (const asset of manifest.assets) {
+      const cached = await isCompleteCachedAsset(cache, audiobookAssetCacheKey(bookId, asset.assetId), asset.sizeBytes)
+      if (cached.complete) total += cached.size
+    }
+    return total
+  } catch {
+    return 0
   }
 }
 

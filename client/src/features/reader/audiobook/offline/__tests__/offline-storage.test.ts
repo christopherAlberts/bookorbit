@@ -3,6 +3,11 @@ import { reactive } from 'vue'
 import type { AudiobookManifest, BookDetail } from '@bookorbit/types'
 
 const apiMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+const getValidTokenMock = vi.fn<() => Promise<string | null>>()
+const wakeLock = vi.hoisted(() => ({
+  acquireOfflineSaveWakeLock: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+  releaseOfflineSaveWakeLock: vi.fn<() => void>(),
+}))
 const db = vi.hoisted(() => ({
   putOfflineBook: vi.fn<(record: unknown) => Promise<void>>(),
   getOfflineBook: vi.fn<(bookId: number) => Promise<unknown>>(),
@@ -34,12 +39,38 @@ const cacheStore = vi.hoisted(() => {
 
 vi.mock('@/lib/api', () => ({
   api: (url: string, init?: RequestInit) => apiMock(url, init),
+  getValidToken: () => getValidTokenMock(),
+  NetworkError: class NetworkError extends Error {
+    browserMessage: string
+    constructor(browserMessage: string) {
+      super('network unavailable')
+      this.name = 'NetworkError'
+      this.browserMessage = browserMessage
+    }
+  },
 }))
 
 vi.mock('../offline-db', () => db)
 
+vi.mock('../offline-wake-lock', () => wakeLock)
+
 vi.mock('@/lib/uuid', () => ({
   createUuid: () => 'uuid-1',
+}))
+
+vi.mock('@/i18n', () => ({
+  i18n: {
+    global: {
+      t: (key: string) => {
+        if (key === 'book.offline.downloadInterrupted') {
+          return 'The offline download was interrupted (for example, the network dropped or the screen locked). Keep the screen on and retry to continue from where it left off.'
+        }
+        if (key === 'book.offline.quotaError') return 'Not enough browser storage to save this audiobook offline'
+        if (key === 'book.offline.saveFailed') return 'Could not save this audiobook offline'
+        return key
+      },
+    },
+  },
 }))
 
 function manifest(bookId = 42): AudiobookManifest {
@@ -111,10 +142,14 @@ function detail(bookId = 42): BookDetail {
 describe('offline-storage', () => {
   beforeEach(() => {
     apiMock.mockReset()
+    getValidTokenMock.mockReset().mockResolvedValue('token')
     for (const value of Object.values(db)) value.mockReset()
+    wakeLock.acquireOfflineSaveWakeLock.mockClear()
+    wakeLock.releaseOfflineSaveWakeLock.mockClear()
     cacheStore.map.clear()
     cacheStore.put.mockClear()
     cacheStore.delete.mockClear()
+    cacheStore.match.mockClear()
     vi.stubGlobal('caches', {
       open: vi.fn<() => Promise<typeof cacheStore>>(async () => cacheStore),
     })
@@ -154,6 +189,9 @@ describe('offline-storage', () => {
     expect(record.bytesDownloaded).toBeGreaterThan(0)
     expect(cacheStore.put).toHaveBeenCalled()
     expect(db.putOfflineBook).toHaveBeenCalled()
+    expect(wakeLock.acquireOfflineSaveWakeLock).toHaveBeenCalled()
+    expect(wakeLock.releaseOfflineSaveWakeLock).toHaveBeenCalled()
+    expect(getValidTokenMock).toHaveBeenCalled()
     const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0]
     expect(lastPut).toMatchObject({ bookId: 42, userId: 7, status: 'ready', passwordProtected: false })
   })
@@ -180,27 +218,169 @@ describe('offline-storage', () => {
     )
   })
 
-  it('clears cached blobs and resets bytesDownloaded when a download fails', async () => {
-    apiMock.mockImplementation(async () => {
-      throw new Error('network down')
+  it('preserves completed parts when a later part fails, and skips them on retry', async () => {
+    vi.useFakeTimers()
+    apiMock.mockImplementation(async (url: string) => {
+      const path = String(url)
+      if (path.includes('/assets/a1/content')) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '4' },
+        })
+      }
+      if (path.includes('/assets/a2/content')) {
+        throw Object.assign(new Error("Failed to execute 'put' on 'Cache': Cache.put() encountered a network error"), {
+          name: 'TypeError',
+        })
+      }
+      if (path.includes('/cover')) {
+        return new Response(new Uint8Array([9]), { status: 200, headers: { 'Content-Type': 'image/jpeg' } })
+      }
+      return new Response(null, { status: 404 })
     })
     db.putOfflineBook.mockResolvedValue(undefined)
 
     const { saveAudiobookOffline, OfflineStorageError } = await import('../offline-storage')
-    await expect(
-      saveAudiobookOffline({
-        userId: 7,
-        detail: detail(),
-        manifest: manifest(),
-        passwordProtected: false,
-      }),
-    ).rejects.toBeInstanceOf(OfflineStorageError)
+    await Promise.all([
+      expect(
+        saveAudiobookOffline({
+          userId: 7,
+          detail: detail(),
+          manifest: manifest(),
+          passwordProtected: false,
+        }),
+      ).rejects.toBeInstanceOf(OfflineStorageError),
+      vi.runAllTimersAsync(),
+    ])
+    vi.useRealTimers()
 
-    expect(cacheStore.delete).toHaveBeenCalled()
-    const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0] as { status: string; bytesDownloaded: number; progress: number }
-    expect(lastPut.status).toBe('error')
-    expect(lastPut.bytesDownloaded).toBe(0)
-    expect(lastPut.progress).toBe(0)
+    // a1 stayed cached; only a2 was deleted for the failed attempt.
+    expect(cacheStore.map.has('/api/v1/audiobooks/42/assets/a1/content')).toBe(true)
+    expect(cacheStore.map.has('/api/v1/audiobooks/42/assets/a2/content')).toBe(false)
+    const failedPut = db.putOfflineBook.mock.calls.at(-1)?.[0] as {
+      status: string
+      bytesDownloaded: number
+      progress: number
+      errorMessage: string | null
+    }
+    expect(failedPut.status).toBe('error')
+    expect(failedPut.bytesDownloaded).toBe(4)
+    expect(failedPut.progress).toBeGreaterThan(0)
+    expect(String(failedPut.errorMessage)).toMatch(/interrupted|screen locked/i)
+
+    // Retry should skip a1 (already cached) and only fetch a2 + cover.
+    apiMock.mockClear()
+    apiMock.mockImplementation(async (url: string) => {
+      const path = String(url)
+      if (path.includes('/assets/a1/content')) {
+        throw new Error('should not re-download completed part a1')
+      }
+      if (path.includes('/assets/a2/content')) {
+        return new Response(new Uint8Array([5, 6, 7, 8]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '4' },
+        })
+      }
+      if (path.includes('/cover')) {
+        return new Response(new Uint8Array([9]), { status: 200, headers: { 'Content-Type': 'image/jpeg' } })
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const record = await saveAudiobookOffline({
+      userId: 7,
+      detail: detail(),
+      manifest: manifest(),
+      passwordProtected: false,
+    })
+    expect(record.status).toBe('ready')
+    expect(apiMock.mock.calls.some((call) => String(call[0]).includes('/assets/a1/content'))).toBe(false)
+    expect(apiMock.mock.calls.some((call) => String(call[0]).includes('/assets/a2/content'))).toBe(true)
+  })
+
+  it('retries transient network errors with backoff before failing', async () => {
+    vi.useFakeTimers()
+    let attempts = 0
+    apiMock.mockImplementation(async (url: string) => {
+      if (String(url).includes('/content')) {
+        attempts += 1
+        if (attempts < 3) {
+          throw Object.assign(new Error('Failed to fetch'), { name: 'TypeError' })
+        }
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '4' },
+        })
+      }
+      return new Response(null, { status: 404 })
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'm4b', durationMs: 1000, sizeBytes: 4, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline } = await import('../offline-storage')
+    const pending = saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: single,
+      passwordProtected: false,
+    })
+    const recordPromise = pending.then((record) => record)
+    await vi.runAllTimersAsync()
+    const record = await recordPromise
+    expect(record.status).toBe('ready')
+    expect(attempts).toBe(3)
+    vi.useRealTimers()
+  })
+
+  it('wipes all offline artifacts on cancel even when some parts completed', async () => {
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const path = String(url)
+      if (path.includes('/assets/a1/content')) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '4' },
+        })
+      }
+      if (path.includes('/assets/a2/content')) {
+        const signal = init?.signal
+        await new Promise<never>((_resolve, reject) => {
+          if (signal?.aborted) {
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+            return
+          }
+          signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+        })
+      }
+      return new Response(null, { status: 404 })
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+    db.getOfflineBook.mockImplementation(async () => {
+      const last = db.putOfflineBook.mock.calls.at(-1)?.[0]
+      return last
+    })
+
+    const noCover = manifest()
+    noCover.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, cancelOfflineDownload, OfflineStorageError } = await import('../offline-storage')
+    const pending = saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: noCover,
+      passwordProtected: false,
+    })
+
+    await vi.waitFor(() => expect(cacheStore.map.has('/api/v1/audiobooks/42/assets/a1/content')).toBe(true))
+    await cancelOfflineDownload(42)
+    await expect(pending).rejects.toBeInstanceOf(OfflineStorageError)
+    expect(cacheStore.map.size).toBe(0)
   })
 
   it('does not treat another user offline copy as ready for the current user', async () => {
@@ -235,7 +415,7 @@ describe('offline-storage', () => {
     expect(cacheStore.delete).toHaveBeenCalled()
   })
 
-  it('surfaces quota errors clearly and clears partial blobs', async () => {
+  it('surfaces quota errors clearly and clears the incomplete part', async () => {
     apiMock.mockImplementation(async () => {
       const error = new Error('quota')
       error.name = 'QuotaExceededError'
@@ -261,7 +441,37 @@ describe('offline-storage', () => {
     }
     expect(lastPut.status).toBe('error')
     expect(String(lastPut.errorMessage)).toMatch(/storage/i)
-    expect(lastPut.bytesDownloaded).toBe(0)
+    expect(wakeLock.releaseOfflineSaveWakeLock).toHaveBeenCalled()
+  })
+
+  it('classifies Cache.put network errors as interrupted with a friendly message', async () => {
+    const { classifyOfflineDownloadError, isTransientDownloadError } = await import('../offline-storage')
+    const error = new Error("Failed to execute 'put' on 'Cache': Cache.put() encountered a network error")
+    expect(isTransientDownloadError(error)).toBe(true)
+    const classified = classifyOfflineDownloadError(error)
+    expect(classified.code).toBe('interrupted')
+    expect(classified.message).toMatch(/interrupted/i)
+    expect(classified.message).not.toMatch(/Cache\.put/)
+  })
+
+  it('strips Content-Encoding and other unsafe headers when building cache responses', async () => {
+    const { buildCacheResponseHeaders } = await import('../offline-storage')
+    const source = new Headers({
+      'Content-Type': 'audio/mp4',
+      'Content-Encoding': 'gzip',
+      'Transfer-Encoding': 'chunked',
+      Connection: 'keep-alive',
+      ETag: '"abc"',
+      'Content-Length': '999',
+    })
+    const headers = buildCacheResponseHeaders(source, 4)
+    expect(headers.get('Content-Type')).toBe('audio/mp4')
+    expect(headers.get('ETag')).toBe('"abc"')
+    expect(headers.get('Content-Length')).toBe('4')
+    expect(headers.get('Accept-Ranges')).toBe('bytes')
+    expect(headers.get('Content-Encoding')).toBeNull()
+    expect(headers.get('Transfer-Encoding')).toBeNull()
+    expect(headers.get('Connection')).toBeNull()
   })
 
   it('stores responses via blob/stream without arrayBuffer', async () => {
@@ -356,5 +566,25 @@ describe('offline-storage', () => {
     expect(seen.some((entry) => entry.bytesDownloaded > 0 && entry.bytesDownloaded < 6)).toBe(true)
     expect(seen.some((entry) => entry.progress > 0 && entry.progress < 100)).toBe(true)
     expect(seen.at(-1)?.bytesDownloaded).toBe(6)
+  })
+
+  it('releases the wake lock when save fails', async () => {
+    apiMock.mockImplementation(async () => {
+      throw new Error('network down')
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+
+    const { saveAudiobookOffline, OfflineStorageError } = await import('../offline-storage')
+    await expect(
+      saveAudiobookOffline({
+        userId: 7,
+        detail: detail(),
+        manifest: manifest(),
+        passwordProtected: false,
+      }),
+    ).rejects.toBeInstanceOf(OfflineStorageError)
+
+    expect(wakeLock.acquireOfflineSaveWakeLock).toHaveBeenCalled()
+    expect(wakeLock.releaseOfflineSaveWakeLock).toHaveBeenCalled()
   })
 })

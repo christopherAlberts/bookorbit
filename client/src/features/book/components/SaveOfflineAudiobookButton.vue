@@ -73,6 +73,8 @@ async function handleSave() {
       toast.message(t('book.offline.cancelled'))
     } else if (error instanceof OfflineStorageError && error.code === 'quota') {
       toast.error(t('book.offline.quotaError'))
+    } else if (error instanceof OfflineStorageError && (error.code === 'interrupted' || error.code === 'network')) {
+      toast.error(t('book.offline.downloadInterrupted'))
     } else {
       toast.error(error instanceof Error ? error.message : t('book.offline.saveFailed'))
     }
