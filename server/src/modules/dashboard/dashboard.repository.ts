@@ -231,15 +231,35 @@ export class DashboardRepository {
   }
 
   async countCompletedBooks(accessibleLibraryIds: number[], userId: number, contentFilters?: ContentFilterRules): Promise<number> {
-    if (accessibleLibraryIds.length === 0) return 0;
+    const breakdown = await this.countCompletedBooksBreakdown(accessibleLibraryIds, userId, contentFilters);
+    return breakdown.total;
+  }
+
+  /**
+   * Local completed totals plus how many are audiobook-primary. Password-protected libraries must
+   * already be filtered out of `accessibleLibraryIds` by the caller.
+   */
+  async countCompletedBooksBreakdown(
+    accessibleLibraryIds: number[],
+    userId: number,
+    contentFilters?: ContentFilterRules,
+  ): Promise<{ total: number; listenedCount: number }> {
+    if (accessibleLibraryIds.length === 0) return { total: 0, listenedCount: 0 };
     const cfClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
     const rows = await this.db
-      .select({ value: sql<number>`count(*)::int` })
+      .select({
+        total: sql<number>`count(*)::int`,
+        listenedCount: sql<number>`count(*) filter (where ${inArray(bookFiles.format, AUDIO_FORMATS)})::int`,
+      })
       .from(books)
       .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .leftJoin(bookFiles, eq(bookFiles.id, books.primaryFileId))
       .where(and(inArray(books.libraryId, accessibleLibraryIds), eq(books.status, 'present'), eq(userBookStatus.status, 'read'), ...cfClauses));
 
-    return rows[0]?.value ?? 0;
+    return {
+      total: rows[0]?.total ?? 0,
+      listenedCount: rows[0]?.listenedCount ?? 0,
+    };
   }
 
   /**

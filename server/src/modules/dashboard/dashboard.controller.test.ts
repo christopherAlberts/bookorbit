@@ -59,7 +59,14 @@ describe('DashboardController', () => {
     it('getCompletedCount delegates to dashboardService', async () => {
       const { controller, dashboardService } = makeController();
       const user = makeUser({ id: 7 });
-      const mockResult = { count: 42 };
+      const mockResult = {
+        count: 42,
+        localCount: 42,
+        localListenedCount: 3,
+        localReadCount: 39,
+        hardcoverOnlyCount: 0,
+        hardcoverState: 'unconfigured',
+      };
       dashboardService.getCompletedCount.mockResolvedValue(mockResult);
 
       const result = await controller.getCompletedCount(user);

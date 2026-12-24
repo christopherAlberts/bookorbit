@@ -33,6 +33,6 @@ import { HardcoverUnmatchedService } from './hardcover-unmatched.service';
     HardcoverAutoSyncSchedulerService,
     HardcoverEventListener,
   ],
-  exports: [HardcoverSyncService, HardcoverSettingsService],
+  exports: [HardcoverSyncService, HardcoverSettingsService, HardcoverUnmatchedService],
 })
 export class HardcoverModule {}

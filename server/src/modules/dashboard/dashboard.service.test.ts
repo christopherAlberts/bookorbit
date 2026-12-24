@@ -38,6 +38,7 @@ function makeService() {
     countContinueReadingBooks: vi.fn().mockResolvedValue(0),
     countContinueListeningBooks: vi.fn().mockResolvedValue(0),
     countCompletedBooks: vi.fn().mockResolvedValue(0),
+    countCompletedBooksBreakdown: vi.fn().mockResolvedValue({ total: 0, listenedCount: 0 }),
     countWantToReadBooks: vi.fn().mockResolvedValue(0),
   };
   const bookReadService = {
@@ -52,14 +53,25 @@ function makeService() {
   };
 
   const coverStore = { enrichCardFaces: vi.fn().mockResolvedValue(undefined) };
+  const hardcoverUnmatchedService = {
+    getUnmatchedBooks: vi.fn().mockResolvedValue({
+      state: 'unconfigured',
+      books: [],
+      counts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
+      cachedAt: null,
+      stale: false,
+      error: null,
+    }),
+  };
   const service = new DashboardService(
     dashboardRepo as never,
     bookReadService as never,
     libraryService as never,
     smartScopeService as never,
     coverStore as never,
+    hardcoverUnmatchedService as never,
   );
-  return { service, dashboardRepo, bookReadService, libraryService, smartScopeService };
+  return { service, dashboardRepo, bookReadService, libraryService, smartScopeService, hardcoverUnmatchedService };
 }
 
 function makeFindCardsResult(idsInRowOrder: number[]) {
@@ -256,27 +268,94 @@ describe('DashboardService', () => {
   });
 
   it('returns the uncapped completed count through accessible libraries only', async () => {
-    const { service, dashboardRepo, libraryService } = makeService();
+    const { service, dashboardRepo, libraryService, hardcoverUnmatchedService } = makeService();
     const user = makeUser({ id: 21 });
     // Password-protected libraries are always excluded from the dashboard via findAccessibleLibraryIds(..., 'always').
     libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
-    dashboardRepo.countCompletedBooks.mockResolvedValue(128);
+    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 128, listenedCount: 4 });
+    hardcoverUnmatchedService.getUnmatchedBooks.mockResolvedValue({
+      state: 'unconfigured',
+      books: [],
+      counts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
+      cachedAt: null,
+      stale: false,
+      error: null,
+    });
 
-    await expect(service.getCompletedCount(user)).resolves.toEqual({ count: 128 });
+    await expect(service.getCompletedCount(user)).resolves.toEqual({
+      count: 128,
+      localCount: 128,
+      localListenedCount: 4,
+      localReadCount: 124,
+      hardcoverOnlyCount: 0,
+      hardcoverState: 'unconfigured',
+    });
 
     expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
-    expect(dashboardRepo.countCompletedBooks).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
+    expect(dashboardRepo.countCompletedBooksBreakdown).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
     expect(dashboardRepo.findCompletedBookIds).not.toHaveBeenCalled();
   });
 
-  it('returns a zero completed count when every library is inaccessible (for example all locked)', async () => {
+  it('combines local completed books with unmatched Hardcover Read books', async () => {
+    const { service, dashboardRepo, libraryService, hardcoverUnmatchedService } = makeService();
+    const user = makeUser({ id: 21 });
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
+    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 21, listenedCount: 2 });
+    hardcoverUnmatchedService.getUnmatchedBooks.mockResolvedValue({
+      state: 'ready',
+      books: [],
+      counts: { all: 80, want_to_read: 5, reading: 4, read: 71, on_hold: 0, abandoned: 0 },
+      cachedAt: '2026-12-24T00:00:00.000Z',
+      stale: false,
+      error: null,
+    });
+
+    await expect(service.getCompletedCount(user)).resolves.toEqual({
+      count: 92,
+      localCount: 21,
+      localListenedCount: 2,
+      localReadCount: 19,
+      hardcoverOnlyCount: 71,
+      hardcoverState: 'ready',
+    });
+  });
+
+  it('falls back to the local completed count when Hardcover is unavailable', async () => {
+    const { service, dashboardRepo, libraryService, hardcoverUnmatchedService } = makeService();
+    const user = makeUser({ id: 21 });
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
+    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 21, listenedCount: 2 });
+    hardcoverUnmatchedService.getUnmatchedBooks.mockResolvedValue({
+      state: 'error',
+      books: [],
+      counts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
+      cachedAt: null,
+      stale: false,
+      error: 'Hardcover is temporarily unavailable.',
+    });
+
+    await expect(service.getCompletedCount(user)).resolves.toMatchObject({
+      count: 21,
+      localCount: 21,
+      hardcoverOnlyCount: 0,
+      hardcoverState: 'error',
+    });
+  });
+
+  it('never counts locked libraries in the local completed total', async () => {
     const { service, dashboardRepo, libraryService } = makeService();
     const user = makeUser({ id: 8 });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([]);
 
-    await expect(service.getCompletedCount(user)).resolves.toEqual({ count: 0 });
+    await expect(service.getCompletedCount(user)).resolves.toMatchObject({
+      count: 0,
+      localCount: 0,
+      localListenedCount: 0,
+      localReadCount: 0,
+      hardcoverOnlyCount: 0,
+    });
 
-    expect(dashboardRepo.countCompletedBooks).not.toHaveBeenCalled();
+    expect(dashboardRepo.countCompletedBooksBreakdown).not.toHaveBeenCalled();
   });
 
   it('always asks for non-private libraries for continue-reading and continue-listening shelves', async () => {

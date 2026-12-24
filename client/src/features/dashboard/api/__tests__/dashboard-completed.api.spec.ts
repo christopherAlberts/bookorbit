@@ -8,18 +8,27 @@ vi.mock('@/lib/api', () => ({
 
 import { fetchCompletedCount } from '../dashboard-completed.api'
 
+const summary = {
+  count: 92,
+  localCount: 21,
+  localListenedCount: 2,
+  localReadCount: 19,
+  hardcoverOnlyCount: 71,
+  hardcoverState: 'ready' as const,
+}
+
 describe('fetchCompletedCount', () => {
   beforeEach(() => {
     apiMock.mockReset()
   })
 
-  it('requests the completed-count endpoint and returns the count payload', async () => {
+  it('requests the completed-count endpoint and returns the completed summary payload', async () => {
     apiMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ count: 17 }),
+      json: async () => summary,
     } as Response)
 
-    await expect(fetchCompletedCount()).resolves.toEqual({ count: 17 })
+    await expect(fetchCompletedCount()).resolves.toEqual(summary)
     expect(apiMock).toHaveBeenCalledWith('/api/v1/dashboard/completed-count')
   })
 
