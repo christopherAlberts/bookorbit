@@ -202,7 +202,7 @@ describe('useDashboardConfig', () => {
       ['random', 'Discover Something New', true, 2],
       ['continue-reading', 'Continue Reading', true, 3],
       ['continue-listening', 'Continue Listening', true, 4],
-      ['completed', 'Completed', true, 5],
+      ['completed', 'Completed in BookOrbit', true, 5],
       ['downloaded-audiobooks', 'Downloaded Audiobooks', true, 6],
       ['want-to-read', 'Want to Read', false, 7],
       ['up-next-in-series', 'Up Next in Series', false, 8],

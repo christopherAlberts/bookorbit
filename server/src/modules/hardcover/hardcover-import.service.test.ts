@@ -908,6 +908,69 @@ describe('HardcoverImportService', () => {
 
     await expect(makeService().previewImport(user as never)).rejects.toBe('settings unavailable');
   });
+  it('passes completed outcome for Hardcover Read imports so missing finish dates stay origin=hardcover', async () => {
+    const attempts = {
+      importExternalRead: vi.fn().mockResolvedValue(undefined),
+      coalesceChanges: (operation: () => Promise<unknown>) => operation(),
+    };
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverBook({
+              last_read_date: null,
+              user_book_reads: [{ id: 501, started_at: '2024-01-02', finished_at: null, progress: 0, progress_pages: null, progress_seconds: null }],
+            }),
+          ],
+        },
+      ],
+    });
+
+    await makeService(attempts as never).applyImport(user as never);
+
+    expect(attempts.importExternalRead).toHaveBeenCalledWith(7, 42, {
+      provider: 'hardcover',
+      externalId: '501',
+      startedOn: '2024-01-02',
+      endedOn: null,
+      outcome: 'completed',
+    });
+    expect(mockUserBookStatusService.updateManual).toHaveBeenCalledWith(7, 42, {
+      status: 'read',
+      startedAt: new Date('2024-01-02T00:00:00.000Z'),
+      finishedAt: null,
+    });
+  });
+
+  it('seeds a synthetic hardcover attempt when a Read row has no per-read history', async () => {
+    const attempts = {
+      importExternalRead: vi.fn().mockResolvedValue(undefined),
+      coalesceChanges: (operation: () => Promise<unknown>) => operation(),
+    };
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverBook({
+              last_read_date: '2024-01-10',
+              user_book_reads: [],
+            }),
+          ],
+        },
+      ],
+    });
+
+    await makeService(attempts as never).applyImport(user as never);
+
+    expect(attempts.importExternalRead).toHaveBeenCalledWith(7, 42, {
+      provider: 'hardcover',
+      externalId: 'user-book:1000',
+      startedOn: '2024-01-01',
+      endedOn: '2024-01-10',
+      outcome: 'completed',
+    });
+  });
+
   it('coalesces Hardcover reads and projections across the whole import, including partial failures', async () => {
     const events = new ReadingAttemptEventsService();
     const listener = vi.fn();

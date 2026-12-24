@@ -4,7 +4,7 @@ import { sql, type SQL } from 'drizzle-orm';
 
 import * as schema from '../../db/schema';
 import { DashboardRepository } from './dashboard.repository';
-import { audiobookProgress, bookFiles, books, readingProgress, userBookStatus } from '../../db/schema';
+import { audiobookProgress, bookFiles, books, readingAttempts, readingProgress, userBookStatus } from '../../db/schema';
 
 function makeLimitChain<T>(rows: T) {
   const chain: Record<string, vi.Mock> = {
@@ -83,31 +83,49 @@ describe('DashboardRepository', () => {
 
     const result = await repo.findCompletedBookIds([9, 3], 55, 8);
     const joinValues = collectValues(listChain.innerJoin.mock.calls[0]?.[1]);
-    const whereValues = collectValues(listChain.where.mock.calls[0]?.[0]);
+    const whereSql = compileSql(listChain.where.mock.calls[0]?.[0]);
+    const whereQuery = new PgDialect().sqlToQuery(listChain.where.mock.calls[0]?.[0] as SQL);
 
     expect(result).toEqual([12, 4]);
     expect(listChain.innerJoin).toHaveBeenCalledTimes(1);
     expect(listChain.innerJoin.mock.calls[0]?.[0]).toBe(userBookStatus);
     expect(joinValues).toEqual(expect.arrayContaining([55]));
-    expect(whereValues).toEqual(expect.arrayContaining([9, 3, 'present', 'read']));
+    expect(whereQuery.params).toEqual(expect.arrayContaining([9, 3, 'present', 'read', 'auto']));
+    // Auto progress finishes and BookOrbit/device attempts are included. Hardcover status-pull
+    // ghosts (manual origin + null finished_at + no sessions + hardcover last_synced read) and
+    // origin=hardcover attempts are excluded.
+    expect(whereSql).toContain('"user_book_status"."status" = $');
+    expect(whereSql).toContain('"user_book_status"."source" = $');
+    expect(whereSql).toMatch(/exists \( select 1 from "reading_attempts"/);
+    expect(whereSql).toContain(`"reading_attempts"."outcome" = 'completed'`);
+    expect(whereSql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
+    expect(whereSql).toContain(`"reading_attempts"."origin" = 'manual'`);
+    expect(whereSql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
+    expect(whereSql).toMatch(/not exists \( select 1 from "reading_sessions"/);
     expect(listChain.orderBy).toHaveBeenCalledTimes(1);
     expect(listChain.limit).toHaveBeenCalledWith(8);
   });
 
-  it('counts completed books with the same read-status filter', async () => {
-    const countChain = makeLimitChain([{ total: 5, listenedCount: 2 }]);
-    countChain.where.mockResolvedValue([{ total: 5, listenedCount: 2 }]);
+  it('counts Completed in BookOrbit shelf books with the app-local completion filter', async () => {
+    const countChain = makeLimitChain([{ value: 2 }]);
+    countChain.where.mockResolvedValue([{ value: 2 }]);
     const db = { select: vi.fn().mockReturnValue(countChain) };
     const repo = new DashboardRepository(db as never);
 
-    await expect(repo.countCompletedBooks([2], 11)).resolves.toBe(5);
+    await expect(repo.countCompletedBooks([2], 11)).resolves.toBe(2);
     expect(countChain.innerJoin.mock.calls[0]?.[0]).toBe(userBookStatus);
-    expect(countChain.leftJoin.mock.calls[0]?.[0]).toBe(bookFiles);
+    expect(countChain.leftJoin).not.toHaveBeenCalled();
     expect(collectValues(countChain.innerJoin.mock.calls[0]?.[1])).toEqual(expect.arrayContaining([11]));
-    expect(collectValues(countChain.where.mock.calls[0]?.[0])).toEqual(expect.arrayContaining([2, 'present', 'read']));
+    const whereSql = compileSql(countChain.where.mock.calls[0]?.[0]);
+    const whereQuery = new PgDialect().sqlToQuery(countChain.where.mock.calls[0]?.[0] as SQL);
+    expect(whereQuery.params).toEqual(expect.arrayContaining([2, 'present', 'read', 'auto']));
+    expect(whereSql).toMatch(/exists \( select 1 from "reading_attempts"/);
+    expect(whereSql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
+    expect(whereSql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
+    expect(readingAttempts).toBeTruthy();
   });
 
-  it('splits completed books into audiobook-primary listened vs other reads', async () => {
+  it('splits all local read rows into audiobook-primary listened vs other reads for the top Completed tile', async () => {
     const countChain = makeLimitChain([{ total: 21, listenedCount: 2 }]);
     countChain.where.mockResolvedValue([{ total: 21, listenedCount: 2 }]);
     const db = { select: vi.fn().mockReturnValue(countChain) };
@@ -115,6 +133,9 @@ describe('DashboardRepository', () => {
 
     await expect(repo.countCompletedBooksBreakdown([2, 3], 11)).resolves.toEqual({ total: 21, listenedCount: 2 });
     expect(countChain.leftJoin.mock.calls[0]?.[0]).toBe(bookFiles);
+    // Top tile keeps every local read, including Hardcover-imported status rows.
+    expect(collectValues(countChain.where.mock.calls[0]?.[0])).toEqual(expect.arrayContaining([2, 3, 'present', 'read']));
+    expect(collectValues(countChain.where.mock.calls[0]?.[0])).not.toEqual(expect.arrayContaining(['auto', 'hardcover']));
   });
 
   it('returns a zero completed breakdown without querying when no libraries are accessible', async () => {

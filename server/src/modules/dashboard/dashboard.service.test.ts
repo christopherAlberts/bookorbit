@@ -239,13 +239,15 @@ describe('DashboardService', () => {
     expect(result.books.map((card) => card.id)).toEqual([6]);
   });
 
-  it('routes completed requests through accessible libraries and preserves response order', async () => {
+  it('routes Completed in BookOrbit shelf requests through accessible libraries and preserves response order', async () => {
     const { service, dashboardRepo, bookReadService, libraryService } = makeService();
     const user = makeUser({ id: 21 });
     // Password-protected libraries are always excluded from the dashboard via findAccessibleLibraryIds(..., 'always').
     libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
+    // App-finished books only (source=auto / non-Hardcover completed attempts). Hardcover-imported
+    // read rows are filtered inside findCompletedBookIds / countCompletedBooks.
     dashboardRepo.findCompletedBookIds.mockResolvedValue([31, 22]);
-    dashboardRepo.countCompletedBooks.mockResolvedValue(9);
+    dashboardRepo.countCompletedBooks.mockResolvedValue(2);
     bookReadService.findCardsByBookIds.mockResolvedValue(makeFindCardsResult([22, 31]));
 
     const result = await service.getScroller(ScrollerType.COMPLETED, user, 7);
@@ -253,8 +255,9 @@ describe('DashboardService', () => {
     expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
     expect(dashboardRepo.findCompletedBookIds).toHaveBeenCalledWith([404], 21, 7, EMPTY_CONTENT_FILTER_RULES, {});
     expect(dashboardRepo.countCompletedBooks).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
+    expect(dashboardRepo.countCompletedBooksBreakdown).not.toHaveBeenCalled();
     expect(result.books.map((card) => card.id)).toEqual([31, 22]);
-    expect(result.total).toBe(9);
+    expect(result.total).toBe(2);
   });
 
   it('returns no completed books when every library is inaccessible (for example all locked)', async () => {
@@ -295,13 +298,16 @@ describe('DashboardService', () => {
 
     expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
     expect(dashboardRepo.countCompletedBooksBreakdown).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
+    // Top tile keeps the broader local-read breakdown; shelf filtering is separate.
+    expect(dashboardRepo.countCompletedBooks).not.toHaveBeenCalled();
     expect(dashboardRepo.findCompletedBookIds).not.toHaveBeenCalled();
   });
 
-  it('combines local completed books with unmatched Hardcover Read books', async () => {
+  it('combines local completed books with unmatched Hardcover Read books for the top Completed tile only', async () => {
     const { service, dashboardRepo, libraryService, hardcoverUnmatchedService } = makeService();
     const user = makeUser({ id: 21 });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
+    // Includes Hardcover-imported local read rows (19) plus 2 app-finished listens = 21 local.
     dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 21, listenedCount: 2 });
     hardcoverUnmatchedService.getUnmatchedBooks.mockResolvedValue({
       state: 'ready',
@@ -322,6 +328,7 @@ describe('DashboardService', () => {
       hardcoverOnlyCount: 71,
       hardcoverState: 'ready',
     });
+    expect(dashboardRepo.countCompletedBooks).not.toHaveBeenCalled();
   });
 
   it('falls back to the local completed count when Hardcover is unavailable', async () => {

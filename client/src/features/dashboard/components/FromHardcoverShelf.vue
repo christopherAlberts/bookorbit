@@ -221,7 +221,7 @@ function emptyMessage(): string {
     </div>
 
     <div v-else ref="scrollEl" class="overflow-x-auto px-5 pb-5 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <div class="flex w-max items-end gap-5">
+      <div class="flex w-max items-start gap-5">
         <article
           v-for="(book, index) in books"
           :key="book.hardcoverUserBookId"

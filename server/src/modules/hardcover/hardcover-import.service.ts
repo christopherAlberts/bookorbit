@@ -179,14 +179,7 @@ export class HardcoverImportService {
 
           try {
             if (this.readingAttempts) {
-              for (const read of [...(row.hardcoverReads ?? [])].sort((left, right) => left.id - right.id)) {
-                await this.readingAttempts.importExternalRead(user.id, row.localBookId, {
-                  provider: 'hardcover',
-                  externalId: String(read.id),
-                  startedOn: read.startedAt?.slice(0, 10) ?? null,
-                  endedOn: read.finishedAt?.slice(0, 10) ?? null,
-                });
-              }
+              await this.importExternalReadsForRow(user.id, row);
             }
             // want_to_read cannot carry lifecycle dates, and an unfinished status cannot carry a finish
             // date. The imported reads above already hold the real dates either way.
@@ -256,6 +249,47 @@ export class HardcoverImportService {
       this.logFailure(user.id, startedAt, err, 'import apply failed');
       throw err;
     }
+  }
+
+  /**
+   * Seed hardcover-origin attempts before updateManual. Without this, a status-only Read pull
+   * (empty hardcoverReads, or reads with no finish date) lets applyManualStatus invent a local
+   * origin='manual' completed attempt, which then pollutes Completed in BookOrbit.
+   */
+  private async importExternalReadsForRow(
+    userId: number,
+    row: Pick<
+      HardcoverImportPreviewRow,
+      'localBookId' | 'importedStatus' | 'importedStartedAt' | 'importedFinishedAt' | 'hardcoverUserBookId' | 'hardcoverReads'
+    >,
+  ): Promise<void> {
+    if (!this.readingAttempts || row.localBookId == null || row.importedStatus == null) return;
+
+    const reads = [...(row.hardcoverReads ?? [])].sort((left, right) => left.id - right.id);
+    const closedOutcome = attemptOutcomeForImportedStatus(row.importedStatus);
+
+    if (reads.length > 0) {
+      for (const read of reads) {
+        await this.readingAttempts.importExternalRead(userId, row.localBookId, {
+          provider: 'hardcover',
+          externalId: String(read.id),
+          startedOn: read.startedAt?.slice(0, 10) ?? null,
+          endedOn: read.finishedAt?.slice(0, 10) ?? null,
+          ...(closedOutcome ? { outcome: closedOutcome } : {}),
+        });
+      }
+      return;
+    }
+
+    if (!closedOutcome) return;
+
+    await this.readingAttempts.importExternalRead(userId, row.localBookId, {
+      provider: 'hardcover',
+      externalId: `user-book:${row.hardcoverUserBookId}`,
+      startedOn: row.importedStartedAt?.slice(0, 10) ?? null,
+      endedOn: row.importedFinishedAt?.slice(0, 10) ?? null,
+      outcome: closedOutcome,
+    });
   }
 
   private async buildPreview(user: RequestUser): Promise<{ preview: HardcoverImportPreview; matchBasisByBookId: Map<number, string> }> {
@@ -605,6 +639,12 @@ function hasReadSignal(read: NonNullable<HardcoverUserBook['user_book_reads']>[n
   return (
     Boolean(read.started_at) || Boolean(read.finished_at) || read.progress != null || read.progress_pages != null || read.progress_seconds != null
   );
+}
+
+function attemptOutcomeForImportedStatus(status: HardcoverImportedReadStatus): 'completed' | 'abandoned' | null {
+  if (status === 'read') return 'completed';
+  if (status === 'abandoned') return 'abandoned';
+  return null;
 }
 
 function uniqueCandidate(candidates: HardcoverImportLocalBook[] | undefined): HardcoverImportLocalBook | 'ambiguous' | null {
