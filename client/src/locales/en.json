@@ -7568,6 +7568,8 @@
       "savedOnDevice": "Saved offline",
       "sizeOnDevice": "{size} on this device",
       "savingPercent": "Saving {percent}%",
+      "savingBytes": "Saving {percent}% · {transferred} / {total}",
+      "savingBytesIndeterminate": "Saving {transferred}",
       "cancel": "Cancel offline save",
       "cancelled": "Offline save cancelled",
       "remove": "Remove offline copy",

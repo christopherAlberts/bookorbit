@@ -39,8 +39,33 @@ function ensureSubscriptions(userId: number) {
   progressUnbind?.()
   hydratedUserId = userId
   syncUnbind = bindOfflineSyncFlush(() => userId)
-  progressUnbind = onOfflineDownloadProgress(() => {
-    void refreshForUser(userId)
+  progressUnbind = onOfflineDownloadProgress((update: OfflineDownloadProgress) => {
+    const current = records.value
+    const index = current.findIndex((row) => row.bookId === update.bookId)
+    if (index >= 0) {
+      const next = current.slice()
+      const prev = next[index]!
+      next[index] = {
+        ...prev,
+        status: update.status,
+        progress: update.progress,
+        bytesDownloaded: update.bytesDownloaded,
+        bytesTotal: update.bytesTotal,
+        errorMessage: update.errorMessage !== undefined ? update.errorMessage : prev.errorMessage,
+      }
+      records.value = next
+      summary.value = {
+        bookCount: next.filter((book) => book.status === 'ready').length,
+        bytesUsed: next
+          .filter((book) => book.status === 'ready' || book.status === 'downloading')
+          .reduce((sum, book) => sum + Math.max(0, book.bytesDownloaded), 0),
+      }
+    }
+
+    // Terminal states re-read IndexedDB so cancelled/error cleanup and ready cards stay authoritative.
+    if (update.status === 'ready' || update.status === 'error' || update.status === 'cancelled' || index < 0) {
+      void refreshForUser(userId)
+    }
   })
   void refreshForUser(userId)
   void flushOfflineSyncQueues(userId)

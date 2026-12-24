@@ -80,15 +80,17 @@ async function readBlobWithProgress(response: Response, onProgress: (progress: D
 }
 
 /**
- * Downloads an attachment endpoint. Everywhere the browser owns a window it can navigate away
- * from, the link streams straight from the server so nothing has to be buffered; only the
- * trapped iOS web app pays for a blob.
+ * Downloads an attachment endpoint.
  *
- * `onProgress` fires only on that buffered path, because it is the only one where the wait is
- * ours to report: a plain link hands off to the browser's own download UI immediately.
+ * - With `onProgress`: always fetch + buffer so callers can show a live progress bar (desktop and
+ *   iOS). Large files cost memory, but that is the only way to report byte progress ourselves.
+ * - Without `onProgress` on a normal browser window: hand off to a plain link so the browser's
+ *   download UI streams from the server with no JS buffering.
+ * - iOS home-screen web apps always take the blob path so WebKit does not navigate the app away.
  */
 export async function downloadFromUrl(url: string, fallbackFileName: string, onProgress?: (progress: DownloadProgress) => void): Promise<void> {
-  if (!isIosStandaloneWebApp()) {
+  const needsBlobPath = Boolean(onProgress) || isIosStandaloneWebApp()
+  if (!needsBlobPath) {
     const anchor = document.createElement('a')
     anchor.href = url
     anchor.rel = 'noopener'

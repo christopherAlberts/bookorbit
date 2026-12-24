@@ -6,6 +6,7 @@ import type { BookDetailFile } from '@bookorbit/types'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import BookFormatChip from '@/features/book/components/BookFormatChip.vue'
+import ByteProgressBar from '@/features/book/components/ByteProgressBar.vue'
 import { fileFormatKey, rankedContentFiles } from '@/features/book/lib/book-formats'
 import { useBookDownload } from '@/features/book/composables/useBookDownload'
 import { useI18n } from 'vue-i18n'
@@ -20,7 +21,7 @@ const props = defineProps<{
   formatPriority?: string[] | null
 }>()
 
-const { isDownloading, downloadFile, downloadAudiolessEpub, exportBooks } = useBookDownload()
+const { isDownloading, downloadProgress, downloadFile, downloadAudiolessEpub, exportBooks } = useBookDownload()
 
 const readableFiles = computed(() => rankedContentFiles(props.files, props.formatPriority))
 const audiolessEpubFiles = computed(() => readableFiles.value.filter((f) => f.format?.toLowerCase() === 'epub' && f.mediaOverlay?.available))
@@ -73,107 +74,114 @@ function handleExportPrimary() {
 </script>
 
 <template>
-  <Tooltip v-if="!hasMultiple">
-    <TooltipTrigger as-child>
-      <button
-        class="flex w-full items-center justify-center h-9 rounded-md border border-input bg-background text-sm hover:bg-muted transition-colors disabled:opacity-50"
-        :disabled="!primaryFile || isDownloading"
-        :aria-label="t('book.download.action')"
-        @click="handleSingleDownload"
-      >
-        <Download class="size-3.5" />
-      </button>
-    </TooltipTrigger>
-    <TooltipContent>{{ t('book.download.action') }}</TooltipContent>
-  </Tooltip>
+  <div class="flex w-full flex-col gap-1.5" data-testid="book-download-button">
+    <Tooltip v-if="!hasMultiple">
+      <TooltipTrigger as-child>
+        <button
+          class="flex w-full items-center justify-center h-9 rounded-md border border-input bg-background text-sm hover:bg-muted transition-colors disabled:opacity-50"
+          :disabled="!primaryFile || isDownloading"
+          :aria-label="t('book.download.action')"
+          @click="handleSingleDownload"
+        >
+          <Download class="size-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{{ t('book.download.action') }}</TooltipContent>
+    </Tooltip>
 
-  <Popover v-else>
-    <PopoverTrigger as-child>
-      <button
-        class="flex w-full items-center justify-center gap-1.5 h-9 rounded-md border border-input bg-background text-sm hover:bg-muted transition-colors disabled:opacity-50"
-        :disabled="!primaryFile || isDownloading"
-        :title="t('book.download.action')"
-        :aria-label="t('book.download.action')"
-      >
-        <Download class="size-3.5" />
-        <ChevronDown class="size-3" />
-      </button>
-    </PopoverTrigger>
-    <PopoverContent class="w-60 p-1" align="start">
-      <!-- Multi-track audiobook: offer ZIP download, then any non-audio formats individually -->
-      <template v-if="isMultiTrackAudio">
-        <button class="flex w-full items-center gap-2 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors" @click="handleExportPrimary">
-          <Download class="size-3.5 shrink-0" />
-          <span>{{ t('book.download.audiobookZip') }}</span>
-        </button>
+    <Popover v-else>
+      <PopoverTrigger as-child>
         <button
-          v-for="file in nonAudioFiles"
-          :key="file.id"
-          class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
-          @click="handleFileDownload(file)"
+          class="flex w-full items-center justify-center gap-1.5 h-9 rounded-md border border-input bg-background text-sm hover:bg-muted transition-colors disabled:opacity-50"
+          :disabled="!primaryFile || isDownloading"
+          :title="t('book.download.action')"
+          :aria-label="t('book.download.action')"
         >
-          <BookFormatChip :format-key="fileFormatKey(file) ?? '?'" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
-          <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{
-            isAudiolessEpubCandidate(file) ? t('book.download.originalNarratedEpub') : formatFileSize(file.sizeBytes)
-          }}</span>
+          <Download class="size-3.5" />
+          <ChevronDown class="size-3" />
         </button>
-        <button
-          v-for="file in audiolessEpubFiles"
-          :key="`audioless-${file.id}`"
-          class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
-          :title="t('book.download.textOnlyEpubHint')"
-          @click="handleAudiolessEpubDownload(file)"
-        >
-          <BookFormatChip format-key="epub" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
-          <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{ t('book.download.textOnlyEpub') }}</span>
-          <span class="text-[10px] font-medium text-muted-foreground shrink-0">{{ t('book.download.noAudio') }}</span>
-        </button>
-      </template>
+      </PopoverTrigger>
+      <PopoverContent class="w-60 p-1" align="start">
+        <!-- Multi-track audiobook: offer ZIP download, then any non-audio formats individually -->
+        <template v-if="isMultiTrackAudio">
+          <button class="flex w-full items-center gap-2 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors" @click="handleExportPrimary">
+            <Download class="size-3.5 shrink-0" />
+            <span>{{ t('book.download.audiobookZip') }}</span>
+          </button>
+          <button
+            v-for="file in nonAudioFiles"
+            :key="file.id"
+            class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
+            @click="handleFileDownload(file)"
+          >
+            <BookFormatChip :format-key="fileFormatKey(file) ?? '?'" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
+            <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{
+              isAudiolessEpubCandidate(file) ? t('book.download.originalNarratedEpub') : formatFileSize(file.sizeBytes)
+            }}</span>
+          </button>
+          <button
+            v-for="file in audiolessEpubFiles"
+            :key="`audioless-${file.id}`"
+            class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
+            :title="t('book.download.textOnlyEpubHint')"
+            @click="handleAudiolessEpubDownload(file)"
+          >
+            <BookFormatChip format-key="epub" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
+            <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{ t('book.download.textOnlyEpub') }}</span>
+            <span class="text-[10px] font-medium text-muted-foreground shrink-0">{{ t('book.download.noAudio') }}</span>
+          </button>
+        </template>
 
-      <!-- Regular multi-format book: list each file individually -->
-      <template v-else>
-        <button
-          v-for="file in readableFiles"
-          :key="file.id"
-          class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
-          @click="handleFileDownload(file)"
-        >
-          <BookFormatChip :format-key="fileFormatKey(file) ?? '?'" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
-          <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{
-            isAudiolessEpubCandidate(file) ? t('book.download.originalNarratedEpub') : formatFileSize(file.sizeBytes)
-          }}</span>
-          <span v-if="file.role === 'primary'" class="text-[10px] text-primary font-medium shrink-0">{{ t('book.file.primary') }}</span>
-        </button>
-        <button
-          v-for="file in audiolessEpubFiles"
-          :key="`audioless-${file.id}`"
-          class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
-          :title="t('book.download.textOnlyEpubHint')"
-          @click="handleAudiolessEpubDownload(file)"
-        >
-          <BookFormatChip format-key="epub" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
-          <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{ t('book.download.textOnlyEpub') }}</span>
-          <span class="text-[10px] font-medium text-muted-foreground shrink-0">{{ t('book.download.noAudio') }}</span>
-          <span v-if="isAudiolessEpubCandidate(file) && file.role === 'primary'" class="text-[10px] text-primary font-medium shrink-0">{{
-            t('book.file.primary')
-          }}</span>
-        </button>
-        <div class="my-1 border-t border-border" />
-        <button
-          class="flex w-full items-center gap-2 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors text-muted-foreground"
-          @click="handleExportAll"
-        >
-          <Download class="size-3.5 shrink-0" />
-          <span>{{ t('book.download.allFormatsZip') }}</span>
-        </button>
-        <button
-          class="flex w-full items-center gap-2 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors text-muted-foreground"
-          @click="handleExportPrimary"
-        >
-          <Download class="size-3.5 shrink-0" />
-          <span>{{ t('book.download.primaryOnlyZip') }}</span>
-        </button>
-      </template>
-    </PopoverContent>
-  </Popover>
+        <!-- Regular multi-format book: list each file individually -->
+        <template v-else>
+          <button
+            v-for="file in readableFiles"
+            :key="file.id"
+            class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
+            @click="handleFileDownload(file)"
+          >
+            <BookFormatChip :format-key="fileFormatKey(file) ?? '?'" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
+            <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{
+              isAudiolessEpubCandidate(file) ? t('book.download.originalNarratedEpub') : formatFileSize(file.sizeBytes)
+            }}</span>
+            <span v-if="file.role === 'primary'" class="text-[10px] text-primary font-medium shrink-0">{{ t('book.file.primary') }}</span>
+          </button>
+          <button
+            v-for="file in audiolessEpubFiles"
+            :key="`audioless-${file.id}`"
+            class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors"
+            :title="t('book.download.textOnlyEpubHint')"
+            @click="handleAudiolessEpubDownload(file)"
+          >
+            <BookFormatChip format-key="epub" class="shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] tracking-wider" />
+            <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{ t('book.download.textOnlyEpub') }}</span>
+            <span class="text-[10px] font-medium text-muted-foreground shrink-0">{{ t('book.download.noAudio') }}</span>
+            <span v-if="isAudiolessEpubCandidate(file) && file.role === 'primary'" class="text-[10px] text-primary font-medium shrink-0">{{
+              t('book.file.primary')
+            }}</span>
+          </button>
+          <div class="my-1 border-t border-border" />
+          <button
+            class="flex w-full items-center gap-2 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors text-muted-foreground"
+            @click="handleExportAll"
+          >
+            <Download class="size-3.5 shrink-0" />
+            <span>{{ t('book.download.allFormatsZip') }}</span>
+          </button>
+          <button
+            class="flex w-full items-center gap-2 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors text-muted-foreground"
+            @click="handleExportPrimary"
+          >
+            <Download class="size-3.5 shrink-0" />
+            <span>{{ t('book.download.primaryOnlyZip') }}</span>
+          </button>
+        </template>
+      </PopoverContent>
+    </Popover>
+
+    <div v-if="downloadProgress" class="flex flex-col gap-1" data-testid="book-download-progress">
+      <ByteProgressBar :loaded="downloadProgress.loaded" :total="downloadProgress.total" :label="downloadProgress.message" />
+      <p class="text-[11px] text-muted-foreground tabular-nums">{{ downloadProgress.message }}</p>
+    </div>
+  </div>
 </template>

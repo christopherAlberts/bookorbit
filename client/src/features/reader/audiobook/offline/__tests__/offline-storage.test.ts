@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
 import type { AudiobookManifest, BookDetail } from '@bookorbit/types'
 
 const apiMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
@@ -15,6 +16,15 @@ const cacheStore = vi.hoisted(() => {
   return {
     map,
     put: vi.fn<(key: string, response: Response) => Promise<void>>(async (key, response) => {
+      // Mirror Cache.put consuming the body so streamed byte counters advance.
+      const body = response.body as ReadableStream<Uint8Array> | null | undefined
+      const reader = body?.getReader?.()
+      if (reader) {
+        for (;;) {
+          const { done } = await reader.read()
+          if (done) break
+        }
+      }
       map.set(key, response)
     }),
     delete: vi.fn<(key: string) => Promise<boolean>>(async (key) => map.delete(key)),
@@ -291,5 +301,60 @@ describe('offline-storage', () => {
     ])
     const { getOfflineStorageSummary } = await import('../offline-storage')
     await expect(getOfflineStorageSummary(7)).resolves.toEqual({ bookCount: 1, bytesUsed: 140 })
+  })
+
+  it('emits live byte progress while a single streamed asset downloads', async () => {
+    const chunks = [new Uint8Array([1, 2]), new Uint8Array([3, 4, 5, 6])]
+    apiMock.mockImplementation(async (url: string) => {
+      if (String(url).includes('/content')) {
+        let index = 0
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'Content-Type': 'audio/mpeg', 'Content-Length': '6' }),
+          body: {
+            getReader: () => ({
+              read: async () => (index < chunks.length ? { done: false, value: chunks[index++] } : { done: true, value: undefined }),
+              cancel: async () => undefined,
+            }),
+          },
+        } as unknown as Response
+      }
+      return new Response(null, { status: 404 })
+    })
+    db.putOfflineBook.mockImplementation(async (record) => {
+      expect(() => structuredClone(record)).not.toThrow()
+    })
+
+    const { saveAudiobookOffline, onOfflineDownloadProgress } = await import('../offline-storage')
+    const seen: Array<{ progress: number; bytesDownloaded: number; bytesTotal: number }> = []
+    const stop = onOfflineDownloadProgress((update) => {
+      if (update.status === 'downloading') {
+        seen.push({
+          progress: update.progress,
+          bytesDownloaded: update.bytesDownloaded,
+          bytesTotal: update.bytesTotal,
+        })
+      }
+    })
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'm4b', durationMs: 1000, sizeBytes: 6, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const record = await saveAudiobookOffline({
+      userId: 7,
+      detail: reactive(book) as BookDetail,
+      manifest: single,
+      passwordProtected: false,
+    })
+    stop()
+
+    expect(record.status).toBe('ready')
+    expect(seen.some((entry) => entry.bytesDownloaded > 0 && entry.bytesDownloaded < 6)).toBe(true)
+    expect(seen.some((entry) => entry.progress > 0 && entry.progress < 100)).toBe(true)
+    expect(seen.at(-1)?.bytesDownloaded).toBe(6)
   })
 })
