@@ -54,7 +54,14 @@ function makeService() {
   const events = new ReadingAttemptEventsService();
   const coverStore = { versionsFor: vi.fn().mockResolvedValue(new Map()) };
   const dashboardService = {
-    getCompletedCount: vi.fn().mockResolvedValue({ count: 0 }),
+    getCompletedCount: vi.fn().mockResolvedValue({
+      count: 0,
+      localCount: 0,
+      localListenedCount: 0,
+      localReadCount: 0,
+      hardcoverOnlyCount: 0,
+      hardcoverState: 'unconfigured',
+    }),
   };
   const service = new DashboardWidgetService(widgetRepo as never, libraryService as never, events, coverStore as never, dashboardService as never);
   return { service, widgetRepo, libraryService, events, coverStore };

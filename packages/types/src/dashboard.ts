@@ -48,12 +48,33 @@ export interface DashboardScrollerResponse {
 }
 
 /**
- * True count of books and audiobooks marked read for the current user across
- * accessible libraries. Separate from the Completed shelf so the dashboard header
- * can show the full total without hydrating cover cards or paying for a shelf limit.
+ * Soft Hardcover availability for the Completed summary. `unconfigured` / `disabled`
+ * never hit Hardcover. `error` means the remote count was unavailable, so the
+ * widget falls back to the local total.
+ */
+export type DashboardCompletedHardcoverState = "ready" | "unconfigured" | "disabled" | "error" | "empty";
+
+/**
+ * Deduplicated Completed total for the dashboard header widget.
+ *
+ * Separate from the Completed shelf so the header can show the full total without
+ * hydrating cover cards or paying for a shelf limit. `count` is the union of local
+ * `read` books (accessible non-private libraries) and Hardcover Read books that are
+ * not matched locally. Locked/password-protected libraries never contribute to
+ * `localCount` / titles, but still participate in Hardcover matching so privately
+ * owned reads are not double-counted as Hardcover-only.
  */
 export interface DashboardCompletedCountResponse {
+  /** Combined deduplicated total. Equals `localCount` when Hardcover is unavailable. */
   count: number;
+  localCount: number;
+  /** Local completed books whose primary file is an audiobook format. */
+  localListenedCount: number;
+  /** Local completed books that are not audiobook-primary (`localCount - localListenedCount`). */
+  localReadCount: number;
+  /** Hardcover Read books with no local match (including matches in locked libraries). */
+  hardcoverOnlyCount: number;
+  hardcoverState: DashboardCompletedHardcoverState;
 }
 
 export interface DashboardScrollerBatchItem {

@@ -95,15 +95,34 @@ describe('DashboardRepository', () => {
   });
 
   it('counts completed books with the same read-status filter', async () => {
-    const countChain = makeLimitChain([{ value: 5 }]);
-    countChain.where.mockResolvedValue([{ value: 5 }]);
+    const countChain = makeLimitChain([{ total: 5, listenedCount: 2 }]);
+    countChain.where.mockResolvedValue([{ total: 5, listenedCount: 2 }]);
     const db = { select: vi.fn().mockReturnValue(countChain) };
     const repo = new DashboardRepository(db as never);
 
     await expect(repo.countCompletedBooks([2], 11)).resolves.toBe(5);
     expect(countChain.innerJoin.mock.calls[0]?.[0]).toBe(userBookStatus);
+    expect(countChain.leftJoin.mock.calls[0]?.[0]).toBe(bookFiles);
     expect(collectValues(countChain.innerJoin.mock.calls[0]?.[1])).toEqual(expect.arrayContaining([11]));
     expect(collectValues(countChain.where.mock.calls[0]?.[0])).toEqual(expect.arrayContaining([2, 'present', 'read']));
+  });
+
+  it('splits completed books into audiobook-primary listened vs other reads', async () => {
+    const countChain = makeLimitChain([{ total: 21, listenedCount: 2 }]);
+    countChain.where.mockResolvedValue([{ total: 21, listenedCount: 2 }]);
+    const db = { select: vi.fn().mockReturnValue(countChain) };
+    const repo = new DashboardRepository(db as never);
+
+    await expect(repo.countCompletedBooksBreakdown([2, 3], 11)).resolves.toEqual({ total: 21, listenedCount: 2 });
+    expect(countChain.leftJoin.mock.calls[0]?.[0]).toBe(bookFiles);
+  });
+
+  it('returns a zero completed breakdown without querying when no libraries are accessible', async () => {
+    const db = { select: vi.fn() };
+    const repo = new DashboardRepository(db as never);
+
+    await expect(repo.countCompletedBooksBreakdown([], 11)).resolves.toEqual({ total: 0, listenedCount: 0 });
+    expect(db.select).not.toHaveBeenCalled();
   });
 
   it('maps recently added rows to id list', async () => {

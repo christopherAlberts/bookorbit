@@ -45,6 +45,9 @@ describe('DownloadedAudiobooksWidget', () => {
     expect(button.text()).toContain('3')
     expect(button.text()).toContain('dashboard.widgets.downloadedAudiobooks.label:3')
     expect(button.text()).toContain('dashboard.widgets.downloadedAudiobooks.storageUsed:12582912B')
+    expect(button.text()).toContain('dashboard.widgets.downloadedAudiobooks.hint')
+    expect(button.classes().join(' ')).toContain('overflow-hidden')
+    expect(button.classes().join(' ')).toContain('min-h-0')
 
     await button.trigger('click')
     expect(wrapper.emitted('scrollToShelf')).toHaveLength(1)

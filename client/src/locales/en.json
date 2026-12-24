@@ -13833,6 +13833,9 @@
         "title": "Completed",
         "label": "{count, plural, one {book finished} other {books finished}}",
         "hint": "Tap to jump to your Completed shelf",
+        "localCount": "{count, plural, one {# local} other {# local}}",
+        "localListened": "{count, plural, one {# listened} other {# listened}}",
+        "hardcoverOnly": "{count, plural, one {# Hardcover only} other {# Hardcover only}}",
         "scrollAria": "{count, plural, one {# completed book. Jump to Completed shelf} other {# completed books. Jump to Completed shelf}}"
       },
       "downloadedAudiobooks": {

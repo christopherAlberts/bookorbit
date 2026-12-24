@@ -7,8 +7,10 @@ import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { BookReadService } from '../book/book-read.service';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
 import { assembleBookCards } from '../book/utils/assemble-book-cards';
+import { HardcoverUnmatchedService } from '../hardcover/hardcover-unmatched.service';
 import { SmartScopeService } from '../smart-scope/smart-scope.service';
 import { LibraryService } from '../library/library.service';
+import { buildCompletedCountSummary, hardcoverStateFromUnmatched } from './completed-count-summary';
 import { DashboardRepository, type ScrollerSelectionOptions } from './dashboard.repository';
 import { resolveDashboardLibraryIds, scrollerLibraryIds } from './dashboard-library-scope';
 import { DASHBOARD_SCROLLER_MAX_LIMIT, type DashboardScrollerBatchDto, type DashboardScrollerBatchItemDto } from './dto/dashboard-scroller-batch.dto';
@@ -26,6 +28,7 @@ export class DashboardService {
     private readonly libraryService: LibraryService,
     private readonly smartScopeService: SmartScopeService,
     private readonly coverStore: BookCoverStore,
+    private readonly hardcoverUnmatchedService: HardcoverUnmatchedService,
   ) {}
 
   private async loadCardsByIds(bookIds: number[], userId: number): Promise<BookCard[]> {
@@ -137,21 +140,48 @@ export class DashboardService {
   }
 
   /**
-   * Full completed total for the dashboard header. Same library scope as the Completed shelf
-   * (accessible non-private libraries, then dashboard selection and shelf hides),
-   * without loading cover cards or applying a shelf limit.
+   * Deduplicated Completed summary for the dashboard header widget. Local scope matches the
+   * Completed shelf (accessible non-private libraries), without loading cover cards or applying a
+   * shelf limit. Hardcover-only Read books reuse the unmatched-shelf matcher/cache so locked
+   * libraries stay private while still preventing double counts.
    */
   async getCompletedCount(user: RequestUser): Promise<DashboardCompletedCountResponse> {
     const startedAt = Date.now();
     this.logger.debug(`[dashboard.completed_count] [start] userId=${user.id} - completed count started`);
 
     const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
-    const count = (await this.countScroller(ScrollerType.COMPLETED, user, accessibleLibraryIds)) ?? 0;
+    const contentFilters = user.isSuperuser ? undefined : user.contentFilters;
+    const local =
+      accessibleLibraryIds.length === 0
+        ? { total: 0, listenedCount: 0 }
+        : await this.dashboardRepo.countCompletedBooksBreakdown(accessibleLibraryIds, user.id, contentFilters);
+
+    const hardcover = await this.resolveHardcoverCompletedContribution(user);
+    const summary = buildCompletedCountSummary(local, hardcover);
 
     this.logger.debug(
-      `[dashboard.completed_count] [end] userId=${user.id} count=${count} durationMs=${Date.now() - startedAt} - completed count completed`,
+      `[dashboard.completed_count] [end] userId=${user.id} count=${summary.count} localCount=${summary.localCount} localListenedCount=${summary.localListenedCount} hardcoverOnlyCount=${summary.hardcoverOnlyCount} hardcoverState=${summary.hardcoverState} durationMs=${Date.now() - startedAt} - completed count completed`,
     );
-    return { count };
+    return summary;
+  }
+
+  private async resolveHardcoverCompletedContribution(user: RequestUser) {
+    try {
+      // Reuses the From Hardcover shelf cache and matcher (locked libraries included for match-only).
+      const unmatched = await this.hardcoverUnmatchedService.getUnmatchedBooks(user);
+      const state = hardcoverStateFromUnmatched(unmatched.state);
+      if (state === 'unconfigured' || state === 'disabled' || state === 'error') {
+        return { state, onlyCount: 0 };
+      }
+      return { state, onlyCount: unmatched.counts.read };
+    } catch (err) {
+      const errorClass = err instanceof Error ? err.constructor.name : 'Error';
+      const error = sanitizeLogValue(err instanceof Error ? err.message : String(err));
+      this.logger.warn(
+        `[dashboard.completed_count] [fail] userId=${user.id} errorClass=${errorClass} error="${error}" - Hardcover completed contribution failed; using local count`,
+      );
+      return { state: 'error' as const, onlyCount: 0 };
+    }
   }
 
   /**
