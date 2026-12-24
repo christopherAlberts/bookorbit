@@ -37,6 +37,12 @@ query UnmatchedShelfUserBooks($limit: Int!, $offset: Int!) {
       edition_id
       status_id
       rating
+      date_added
+      updated_at
+      reviewed_at
+      user_book_reads {
+        finished_at
+      }
       book {
         id
         title
@@ -65,12 +71,20 @@ interface HardcoverShelfGraphQLResult {
   }>;
 }
 
+interface HardcoverShelfUserBookRead {
+  finished_at?: string | null;
+}
+
 interface HardcoverShelfUserBook {
   id: number;
   book_id: number;
   edition_id: number | null;
   status_id: number;
   rating?: number | null;
+  date_added?: string | null;
+  updated_at?: string | null;
+  reviewed_at?: string | null;
+  user_book_reads?: HardcoverShelfUserBookRead[] | null;
   book?: {
     id: number;
     title?: string | null;
@@ -92,7 +106,6 @@ interface LocalIndexes {
   byHardcoverSlug: Map<string, HardcoverImportLocalBook[]>;
   byIsbn: Map<string, HardcoverImportLocalBook[]>;
   fuzzy: HardcoverImportFuzzyIndex;
-  linkedHardcoverIds: Set<number>;
 }
 
 const EMPTY_COUNTS: HardcoverUnmatchedBooksCounts = {
@@ -166,6 +179,7 @@ export class HardcoverUnmatchedService {
         state: 'error',
         books: [],
         counts: { ...EMPTY_COUNTS },
+        unmatchedCounts: { ...EMPTY_COUNTS },
         cachedAt: null,
         stale: false,
         error: 'Hardcover is temporarily unavailable.',
@@ -182,6 +196,7 @@ export class HardcoverUnmatchedService {
       state,
       books: [],
       counts: { ...EMPTY_COUNTS },
+      unmatchedCounts: { ...EMPTY_COUNTS },
       cachedAt: null,
       stale: false,
       error: null,
@@ -195,39 +210,55 @@ export class HardcoverUnmatchedService {
       return this.staticState('unconfigured');
     }
 
-    const [hardcoverBooks, linkedHardcoverIds, matchingLibraryIds] = await Promise.all([
+    // Unlocked libraries only may set matchedBookId (In Library). Locked private libraries must
+    // never reveal ownership on the shelf, but they still count as matched for Completed dedup.
+    const [hardcoverBooks, unlockedLibraryIds, matchLibraryIds] = await Promise.all([
       this.fetchAllUserBooks(user.id, token),
-      this.repo.findLinkedHardcoverBookIds(user.id),
-      // Include password-protected libraries even while locked so privately owned
-      // titles are silently treated as matched without exposing them on the shelf.
+      this.libraryService.findAccessibleLibraryIds(user, true),
       this.libraryService.findAccessibleLibraryIds(user, false),
     ]);
 
-    const localBooks = await this.repo.findImportCandidateBooks(user.id, matchingLibraryIds, undefined);
-    const states = await this.repo.findBookStatesByBookIds(
-      user.id,
-      localBooks.map((book) => book.bookId),
-    );
-    const indexes = this.buildIndexes(localBooks, states, linkedHardcoverIds);
+    const [unlockedIndexes, lockedInclusiveIndexes] = await Promise.all([
+      this.buildIndexesForLibraries(user.id, unlockedLibraryIds),
+      sameLibraryIds(unlockedLibraryIds, matchLibraryIds) ? Promise.resolve(null) : this.buildIndexesForLibraries(user.id, matchLibraryIds),
+    ]);
 
-    const unmatched: HardcoverUnmatchedBook[] = [];
+    const shelfBooks: HardcoverUnmatchedBook[] = [];
+    const unmatchedBooks: HardcoverUnmatchedBook[] = [];
     for (const hardcoverBook of hardcoverBooks) {
       const status = STATUS_MAP[hardcoverBook.status_id];
       if (!status) continue;
-      if (await this.isMatchedLocally(hardcoverBook, indexes)) continue;
-      unmatched.push(this.toShelfBook(hardcoverBook, status));
+
+      const matchedBookId = await this.findLocalMatch(hardcoverBook, unlockedIndexes);
+      const matchedAnywhere =
+        matchedBookId != null || (lockedInclusiveIndexes != null && (await this.findLocalMatch(hardcoverBook, lockedInclusiveIndexes)) != null);
+
+      const shelfBook = this.toShelfBook(hardcoverBook, status, matchedBookId);
+      shelfBooks.push(shelfBook);
+      if (!matchedAnywhere) unmatchedBooks.push(shelfBook);
     }
 
-    const counts = countByStatus(unmatched);
+    const counts = countByStatus(shelfBooks);
+    const unmatchedCounts = countByStatus(unmatchedBooks);
     const cachedAt = new Date().toISOString();
     return {
-      state: unmatched.length === 0 ? 'empty' : 'ready',
-      books: unmatched,
+      state: shelfBooks.length === 0 ? 'empty' : 'ready',
+      books: shelfBooks,
       counts,
+      unmatchedCounts,
       cachedAt,
       stale: false,
       error: null,
     };
+  }
+
+  private async buildIndexesForLibraries(userId: number, libraryIds: number[]): Promise<LocalIndexes> {
+    const localBooks = await this.repo.findImportCandidateBooks(userId, libraryIds, undefined);
+    const states = await this.repo.findBookStatesByBookIds(
+      userId,
+      localBooks.map((book) => book.bookId),
+    );
+    return this.buildIndexes(localBooks, states);
   }
 
   private async fetchAllUserBooks(userId: number, token: string): Promise<HardcoverShelfUserBook[]> {
@@ -248,17 +279,12 @@ export class HardcoverUnmatchedService {
     return rows;
   }
 
-  private buildIndexes(
-    books: HardcoverImportLocalBook[],
-    states: Array<Awaited<ReturnType<HardcoverRepository['findBookState']>>>,
-    linkedHardcoverIds: number[],
-  ): LocalIndexes {
+  private buildIndexes(books: HardcoverImportLocalBook[], states: Array<Awaited<ReturnType<HardcoverRepository['findBookState']>>>): LocalIndexes {
     const indexes: LocalIndexes = {
       byHardcoverId: new Map(),
       byHardcoverSlug: new Map(),
       byIsbn: new Map(),
       fuzzy: new HardcoverImportFuzzyIndex(books),
-      linkedHardcoverIds: new Set(linkedHardcoverIds),
     };
     const booksById = new Map(books.map((book) => [book.bookId, book]));
 
@@ -281,34 +307,38 @@ export class HardcoverUnmatchedService {
       const book = booksById.get(state.bookId);
       if (book && state.hardcoverBookId != null && !state.matchError) {
         pushUnique(indexes.byHardcoverId, state.hardcoverBookId, book);
-        indexes.linkedHardcoverIds.add(state.hardcoverBookId);
       }
     }
 
     return indexes;
   }
 
-  private async isMatchedLocally(hardcoverBook: HardcoverShelfUserBook, indexes: LocalIndexes): Promise<boolean> {
-    if (indexes.linkedHardcoverIds.has(hardcoverBook.book_id)) return true;
-
-    if (uniqueCandidate(indexes.byHardcoverId.get(hardcoverBook.book_id))) return true;
+  private async findLocalMatch(hardcoverBook: HardcoverShelfUserBook, indexes: LocalIndexes): Promise<number | null> {
+    const byId = uniqueCandidate(indexes.byHardcoverId.get(hardcoverBook.book_id));
+    if (byId) return byId.bookId;
 
     const slug = hardcoverBook.book?.slug ? normalizeSlug(hardcoverBook.book.slug) : null;
-    if (slug && uniqueCandidate(indexes.byHardcoverSlug.get(slug))) return true;
+    const bySlug = slug ? uniqueCandidate(indexes.byHardcoverSlug.get(slug)) : null;
+    if (bySlug) return bySlug.bookId;
 
     const isbnCandidates = [hardcoverBook.edition?.isbn_13, hardcoverBook.edition?.isbn_10]
       .map(normalizeIsbn)
       .filter((isbn): isbn is string => Boolean(isbn));
     for (const isbn of isbnCandidates) {
-      if (uniqueCandidate(indexes.byIsbn.get(isbn))) return true;
+      const byIsbn = uniqueCandidate(indexes.byIsbn.get(isbn));
+      if (byIsbn) return byIsbn.bookId;
     }
 
     const authors = extractHardcoverAuthors(hardcoverBook.book?.cached_contributors);
     const titleMatch = await indexes.fuzzy.findMatch(hardcoverBook.book?.title ?? null, authors);
-    return titleMatch != null;
+    return titleMatch?.book.bookId ?? null;
   }
 
-  private toShelfBook(hardcoverBook: HardcoverShelfUserBook, status: HardcoverUnmatchedShelfStatus): HardcoverUnmatchedBook {
+  private toShelfBook(
+    hardcoverBook: HardcoverShelfUserBook,
+    status: HardcoverUnmatchedShelfStatus,
+    matchedBookId: number | null,
+  ): HardcoverUnmatchedBook {
     const slug = hardcoverBook.book?.slug?.trim() || null;
     const coverUrl = hardcoverBook.edition?.image?.url?.trim() || hardcoverBook.book?.image?.url?.trim() || null;
     const rating = typeof hardcoverBook.rating === 'number' && Number.isFinite(hardcoverBook.rating) ? hardcoverBook.rating : null;
@@ -328,6 +358,11 @@ export class HardcoverUnmatchedService {
       releaseYear,
       slug,
       url: slug ? `${HARDCOVER_BOOK_URL_PREFIX}${encodeURIComponent(slug)}` : `${HARDCOVER_BOOK_URL_PREFIX}${hardcoverBook.book_id}`,
+      dateAdded: normalizeDateField(hardcoverBook.date_added),
+      updatedAt: normalizeDateField(hardcoverBook.updated_at),
+      dateRead: latestFinishedAt(hardcoverBook.user_book_reads),
+      reviewedAt: normalizeDateField(hardcoverBook.reviewed_at),
+      matchedBookId,
     };
   }
 }
@@ -337,6 +372,12 @@ function countByStatus(books: HardcoverUnmatchedBook[]): HardcoverUnmatchedBooks
   counts.all = books.length;
   for (const book of books) counts[book.status] += 1;
   return counts;
+}
+
+function sameLibraryIds(left: number[], right: number[]): boolean {
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every((id) => rightSet.has(id));
 }
 
 function uniqueCandidate(candidates: HardcoverImportLocalBook[] | undefined): HardcoverImportLocalBook | null {
@@ -363,6 +404,43 @@ function normalizeIsbn(value: string | null | undefined): string | null {
 
 function normalizeSlug(value: string): string {
   return value.trim().toLowerCase();
+}
+
+function normalizeDateField(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function parseComparableDate(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const ms = Date.parse(`${trimmed}T00:00:00.000Z`);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function latestFinishedAt(reads: HardcoverShelfUserBookRead[] | null | undefined): string | null {
+  if (!Array.isArray(reads) || reads.length === 0) return null;
+
+  let bestRaw: string | null = null;
+  let bestMs = Number.NEGATIVE_INFINITY;
+
+  for (const read of reads) {
+    const raw = normalizeDateField(read?.finished_at);
+    if (!raw) continue;
+    const ms = parseComparableDate(raw);
+    if (ms == null) continue;
+    if (ms > bestMs) {
+      bestMs = ms;
+      bestRaw = raw;
+    }
+  }
+
+  return bestRaw;
 }
 
 function extractHardcoverAuthors(value: unknown): string[] {

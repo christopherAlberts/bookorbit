@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { HardcoverUnmatchedBooksResponse } from '@bookorbit/types'
+import type { HardcoverUnmatchedBook, HardcoverUnmatchedBooksResponse } from '@bookorbit/types'
 
 import { i18n } from '@/i18n'
+import { FROM_HARDCOVER_SORT_STORAGE_KEY } from '../../lib/from-hardcover-sort'
 
 const fetchMock = vi.hoisted(() => vi.fn<(refresh?: boolean) => Promise<HardcoverUnmatchedBooksResponse>>())
 
@@ -12,48 +13,62 @@ vi.mock('@/features/hardcover/api/hardcover.api', () => ({
 
 import { useFromHardcoverShelf } from '../useFromHardcoverShelf'
 
+function shelfBook(overrides: Partial<HardcoverUnmatchedBook> = {}): HardcoverUnmatchedBook {
+  return {
+    hardcoverBookId: 1,
+    hardcoverUserBookId: 10,
+    title: 'Wanted',
+    authors: ['A'],
+    coverUrl: null,
+    status: 'want_to_read',
+    rating: null,
+    releaseYear: 2020,
+    slug: 'wanted',
+    url: 'https://hardcover.app/books/wanted',
+    dateAdded: '2020-01-01',
+    updatedAt: '2024-01-01T00:00:00.000Z',
+    dateRead: null,
+    reviewedAt: null,
+    matchedBookId: null,
+    ...overrides,
+  }
+}
+
 function readyResponse(overrides: Partial<HardcoverUnmatchedBooksResponse> = {}): HardcoverUnmatchedBooksResponse {
   return {
     state: 'ready',
     books: [
-      {
-        hardcoverBookId: 1,
-        hardcoverUserBookId: 10,
-        title: 'Wanted',
-        authors: ['A'],
-        coverUrl: null,
-        status: 'want_to_read',
-        rating: null,
-        releaseYear: 2020,
-        slug: 'wanted',
-        url: 'https://hardcover.app/books/wanted',
-      },
-      {
+      shelfBook(),
+      shelfBook({
         hardcoverBookId: 2,
         hardcoverUserBookId: 11,
         title: 'Finished',
         authors: ['B'],
-        coverUrl: null,
         status: 'read',
         rating: 5,
         releaseYear: 2019,
         slug: 'finished',
         url: 'https://hardcover.app/books/finished',
-      },
-      {
+        dateAdded: '2019-01-01',
+        updatedAt: '2023-01-01T00:00:00.000Z',
+        dateRead: '2019-06-01',
+        matchedBookId: 99,
+      }),
+      shelfBook({
         hardcoverBookId: 3,
         hardcoverUserBookId: 12,
         title: 'Paused',
         authors: ['C'],
-        coverUrl: null,
         status: 'on_hold',
-        rating: null,
         releaseYear: null,
         slug: 'paused',
         url: 'https://hardcover.app/books/paused',
-      },
+        dateAdded: '2021-01-01',
+        updatedAt: '2025-01-01T00:00:00.000Z',
+      }),
     ],
     counts: { all: 3, want_to_read: 1, reading: 0, read: 1, on_hold: 1, abandoned: 0 },
+    unmatchedCounts: { all: 2, want_to_read: 1, reading: 0, read: 0, on_hold: 1, abandoned: 0 },
     cachedAt: '2026-03-23T00:00:00.000Z',
     stale: false,
     error: null,
@@ -77,6 +92,7 @@ function mountComposable() {
 
 describe('useFromHardcoverShelf', () => {
   beforeEach(() => {
+    localStorage.clear()
     fetchMock.mockReset()
     fetchMock.mockResolvedValue(readyResponse())
   })
@@ -94,20 +110,22 @@ describe('useFromHardcoverShelf', () => {
     fetchMock.mockResolvedValue(
       readyResponse({
         books: [
-          {
+          shelfBook({
             hardcoverBookId: 2,
             hardcoverUserBookId: 11,
             title: 'Finished',
             authors: ['B'],
-            coverUrl: null,
             status: 'read',
             rating: 5,
             releaseYear: 2019,
             slug: 'finished',
             url: 'https://hardcover.app/books/finished',
-          },
+            dateRead: '2019-06-01',
+            matchedBookId: 99,
+          }),
         ],
         counts: { all: 1, want_to_read: 0, reading: 0, read: 1, on_hold: 0, abandoned: 0 },
+        unmatchedCounts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
       }),
     )
 
@@ -116,6 +134,30 @@ describe('useFromHardcoverShelf', () => {
 
     expect(shelf.filter.value).toBe('all')
     expect(shelf.books.value).toHaveLength(1)
+    expect(shelf.books.value[0]?.matchedBookId).toBe(99)
+  })
+
+  it('sorts filtered books and persists the sort mode', async () => {
+    const shelf = mountComposable()
+    await flushPromises()
+    shelf.setFilter('all')
+
+    expect(shelf.sort.value).toBe('latest')
+    expect(shelf.books.value.map((book) => book.title)).toEqual(['Paused', 'Wanted', 'Finished'])
+
+    shelf.setSort('date_read')
+    await flushPromises()
+
+    expect(localStorage.getItem(FROM_HARDCOVER_SORT_STORAGE_KEY)).toBe('"date_read"')
+    expect(shelf.books.value.map((book) => book.title)).toEqual(['Paused', 'Wanted', 'Finished'])
+  })
+
+  it('restores a valid stored sort preference', async () => {
+    localStorage.setItem(FROM_HARDCOVER_SORT_STORAGE_KEY, '"recently_updated"')
+    const shelf = mountComposable()
+    await flushPromises()
+
+    expect(shelf.sort.value).toBe('recently_updated')
   })
 
   it('refreshes with refresh=true and keeps the current filter when it still has books', async () => {

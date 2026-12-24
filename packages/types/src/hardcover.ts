@@ -183,7 +183,7 @@ export interface SetHardcoverEditionResult {
   success: boolean;
 }
 
-/** Hardcover reading statuses surfaced on the unmatched dashboard shelf. */
+/** Hardcover reading statuses surfaced on the From Hardcover dashboard shelf. */
 export type HardcoverUnmatchedShelfStatus = "want_to_read" | "reading" | "read" | "on_hold" | "abandoned";
 
 export interface HardcoverUnmatchedBook {
@@ -198,6 +198,19 @@ export interface HardcoverUnmatchedBook {
   slug: string | null;
   /** Absolute Hardcover book page, ready for `target="_blank"`. */
   url: string;
+  /** Hardcover `date_added`, ISO or date-only string when present. */
+  dateAdded: string | null;
+  /** Hardcover `updated_at`, ISO or date-only string when present. */
+  updatedAt: string | null;
+  /** Latest non-null `user_book_reads.finished_at`, ISO or date-only string when present. */
+  dateRead: string | null;
+  /** Hardcover `reviewed_at`, ISO or date-only string when present. */
+  reviewedAt: string | null;
+  /**
+   * Local BookOrbit book id when this Hardcover title matches a book in an unlocked,
+   * accessible library. Always null when the only match is inside a locked private library.
+   */
+  matchedBookId: number | null;
 }
 
 export interface HardcoverUnmatchedBooksCounts {
@@ -219,7 +232,14 @@ export type HardcoverUnmatchedBooksState = "ready" | "unconfigured" | "disabled"
 export interface HardcoverUnmatchedBooksResponse {
   state: HardcoverUnmatchedBooksState;
   books: HardcoverUnmatchedBook[];
+  /** Full Hardcover shelf status counts (includes locally matched books). */
   counts: HardcoverUnmatchedBooksCounts;
+  /**
+   * Status counts after excluding every local match, including matches that exist only inside
+   * locked password-protected libraries. Used by Completed dedup so private ownership is never
+   * counted as Hardcover-only and never leaked via `matchedBookId`.
+   */
+  unmatchedCounts: HardcoverUnmatchedBooksCounts;
   cachedAt: string | null;
   stale: boolean;
   error: string | null;

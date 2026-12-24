@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { ref, type Ref } from 'vue'
 import type { HardcoverUnmatchedBook, HardcoverUnmatchedBooksResponse } from '@bookorbit/types'
 
 import { i18n } from '@/i18n'
 import en from '@/locales/en.json'
+import type { FromHardcoverSort } from '../lib/from-hardcover-sort'
 import FromHardcoverShelf from './FromHardcoverShelf.vue'
 
 type FilterId = 'all' | 'want_to_read' | 'reading' | 'read' | 'on_hold' | 'abandoned'
@@ -16,9 +17,11 @@ const mocks = vi.hoisted(() => {
     loading: null as unknown as Ref<boolean>,
     refreshing: null as unknown as Ref<boolean>,
     filter: null as unknown as Ref<FilterId>,
+    sort: null as unknown as Ref<FromHardcoverSort>,
     offline: null as unknown as Ref<boolean>,
     visibleFilters: null as unknown as Ref<Array<{ id: FilterId; count: number }>>,
     setFilter: vi.fn<(next: FilterId) => void>(),
+    setSort: vi.fn<(next: FromHardcoverSort) => void>(),
     refresh: vi.fn<() => Promise<void>>(),
   }
 })
@@ -30,9 +33,11 @@ vi.mock('../composables/useFromHardcoverShelf', () => ({
     loading: mocks.loading,
     refreshing: mocks.refreshing,
     filter: mocks.filter,
+    sort: mocks.sort,
     offline: mocks.offline,
     visibleFilters: mocks.visibleFilters,
     setFilter: mocks.setFilter,
+    setSort: mocks.setSort,
     refresh: mocks.refresh,
   }),
 }))
@@ -40,6 +45,7 @@ vi.mock('../composables/useFromHardcoverShelf', () => ({
 const push = vi.fn<(to: { name: string }) => Promise<void>>()
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push }),
+  RouterLink: RouterLinkStub,
 }))
 
 function seedReadyState() {
@@ -54,11 +60,17 @@ function seedReadyState() {
     releaseYear: 2020,
     slug: 'wanted-book',
     url: 'https://hardcover.app/books/wanted-book',
+    dateAdded: '2020-01-01',
+    updatedAt: '2024-01-01T00:00:00.000Z',
+    dateRead: null,
+    reviewedAt: null,
+    matchedBookId: 55,
   }
   mocks.data = ref({
     state: 'ready',
     books: [book],
     counts: { all: 1, want_to_read: 1, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
+    unmatchedCounts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
     cachedAt: '2026-03-23T00:00:00.000Z',
     stale: false,
     error: null,
@@ -67,6 +79,7 @@ function seedReadyState() {
   mocks.loading = ref(false)
   mocks.refreshing = ref(false)
   mocks.filter = ref('want_to_read')
+  mocks.sort = ref('latest')
   mocks.offline = ref(false)
   mocks.visibleFilters = ref([
     { id: 'all', count: 1 },
@@ -77,20 +90,24 @@ function seedReadyState() {
   mocks.setFilter.mockImplementation((next) => {
     mocks.filter.value = next
   })
+  mocks.setSort.mockImplementation((next) => {
+    mocks.sort.value = next
+  })
 }
 
 describe('FromHardcoverShelf', () => {
   beforeEach(() => {
     push.mockReset()
     mocks.setFilter.mockClear()
+    mocks.setSort.mockClear()
     mocks.refresh.mockReset()
     seedReadyState()
   })
 
-  it('renders Hardcover cards that open in a new tab', async () => {
+  it('renders Hardcover cards that open in a new tab and shows an In Library badge for matches', async () => {
     const wrapper = mount(FromHardcoverShelf, {
       props: { title: en.dashboard.settings.shelfNames.fromHardcover },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], stubs: { RouterLink: RouterLinkStub } },
     })
     await flushPromises()
 
@@ -100,6 +117,22 @@ describe('FromHardcoverShelf', () => {
     expect(wrapper.text()).toContain('Wanted Book')
     expect(wrapper.text()).toContain('Ada Lovelace')
     expect(wrapper.text()).toContain(en.dashboard.fromHardcover.status.want_to_read)
+    expect(wrapper.text()).toContain(en.dashboard.fromHardcover.inLibrary)
+
+    const libraryLink = wrapper.getComponent(RouterLinkStub)
+    expect(libraryLink.props('to')).toEqual({ name: 'book-detail', params: { bookId: '55' } })
+  })
+
+  it('updates sort mode from the header select', async () => {
+    const wrapper = mount(FromHardcoverShelf, {
+      props: { title: en.dashboard.settings.shelfNames.fromHardcover },
+      global: { plugins: [i18n], stubs: { RouterLink: RouterLinkStub } },
+    })
+    await flushPromises()
+
+    const select = wrapper.get('#from-hardcover-sort')
+    await select.setValue('date_added')
+    expect(mocks.setSort).toHaveBeenCalledWith('date_added')
   })
 
   it('shows a connect prompt when Hardcover is unconfigured', async () => {
@@ -107,6 +140,7 @@ describe('FromHardcoverShelf', () => {
       state: 'unconfigured',
       books: [],
       counts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
+      unmatchedCounts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
       cachedAt: null,
       stale: false,
       error: null,
@@ -115,7 +149,7 @@ describe('FromHardcoverShelf', () => {
 
     const wrapper = mount(FromHardcoverShelf, {
       props: { title: en.dashboard.settings.shelfNames.fromHardcover },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], stubs: { RouterLink: RouterLinkStub } },
     })
     await flushPromises()
 
@@ -130,7 +164,7 @@ describe('FromHardcoverShelf', () => {
     mocks.refresh.mockResolvedValue(undefined)
     const wrapper = mount(FromHardcoverShelf, {
       props: { title: en.dashboard.settings.shelfNames.fromHardcover },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], stubs: { RouterLink: RouterLinkStub } },
     })
     await flushPromises()
 

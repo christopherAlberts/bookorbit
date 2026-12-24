@@ -50,6 +50,10 @@ function hardcoverUserBook(overrides: Record<string, unknown> = {}) {
     edition_id: 20,
     status_id: 1,
     rating: 4.5,
+    date_added: '2020-01-15',
+    updated_at: '2026-12-01T12:00:00.000Z',
+    reviewed_at: null,
+    user_book_reads: [],
     book: {
       id: 500,
       title: 'Unmatched Title',
@@ -68,6 +72,24 @@ function hardcoverUserBook(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function localBook(overrides: Record<string, unknown> = {}) {
+  return {
+    bookId: 42,
+    primaryFileId: 1,
+    primaryFileFormat: 'epub',
+    title: 'Local Copy',
+    isbn13: '9789999999999',
+    isbn10: null,
+    hardcoverMetadataId: null,
+    authors: ['Ada Lovelace'],
+    status: null,
+    startedAt: null,
+    finishedAt: null,
+    progress: null,
+    ...overrides,
+  };
+}
+
 function makeService(cache = new HardcoverUnmatchedCache()) {
   return new HardcoverUnmatchedService(mockRepo as any, mockClient as any, mockSettingsService as any, mockLibraryService as any, cache);
 }
@@ -77,7 +99,11 @@ describe('HardcoverUnmatchedService', () => {
     vi.clearAllMocks();
     mockSettingsService.getSettings.mockResolvedValue(enabledSettings());
     mockSettingsService.getTokenForUser.mockResolvedValue('hc-token');
-    mockLibraryService.findAccessibleLibraryIds.mockResolvedValue([1, 2]);
+    // Default: unlocked and locked-inclusive scopes are the same open libraries.
+    mockLibraryService.findAccessibleLibraryIds.mockImplementation((_user: unknown, excludePasswordProtected?: boolean | string) => {
+      if (excludePasswordProtected === false) return Promise.resolve([1, 2]);
+      return Promise.resolve([1, 2]);
+    });
     mockRepo.findLinkedHardcoverBookIds.mockResolvedValue([]);
     mockRepo.findImportCandidateBooks.mockResolvedValue([]);
     mockRepo.findBookStatesByBookIds.mockResolvedValue([]);
@@ -106,9 +132,8 @@ describe('HardcoverUnmatchedService', () => {
     expect(mockClient.query).not.toHaveBeenCalled();
   });
 
-  it('returns empty when every Hardcover book is already linked', async () => {
-    mockClient.query.mockResolvedValue({ me: [{ user_books: [hardcoverUserBook()] }] });
-    mockRepo.findLinkedHardcoverBookIds.mockResolvedValue([500]);
+  it('returns empty when Hardcover has no shelf-status books', async () => {
+    mockClient.query.mockResolvedValue({ me: [{ user_books: [] }] });
 
     const result = await makeService().getUnmatchedBooks(makeUser());
 
@@ -122,40 +147,130 @@ describe('HardcoverUnmatchedService', () => {
       on_hold: 0,
       abandoned: 0,
     });
-    expect(JSON.stringify(result)).not.toContain('hc-token');
-    expect(JSON.stringify(result)).not.toContain('api_token');
+    expect(result.unmatchedCounts).toEqual(result.counts);
   });
 
-  it('filters out books matched by ISBN against local libraries including private ones', async () => {
+  it('includes locally matched Hardcover books and attaches matchedBookId from unlocked libraries', async () => {
     mockClient.query.mockResolvedValue({
-      me: [{ user_books: [hardcoverUserBook({ book_id: 501, edition: { id: 21, isbn_13: '9789999999999', isbn_10: null, image: null } })] }],
+      me: [
+        {
+          user_books: [
+            hardcoverUserBook({
+              book_id: 501,
+              status_id: 3,
+              edition: { id: 21, isbn_13: '9789999999999', isbn_10: null, image: null },
+            }),
+          ],
+        },
+      ],
     });
-    mockLibraryService.findAccessibleLibraryIds.mockResolvedValue([9]);
-    mockRepo.findImportCandidateBooks.mockResolvedValue([
-      {
-        bookId: 42,
-        primaryFileId: 1,
-        primaryFileFormat: 'epub',
-        title: 'Local Copy',
-        isbn13: '9789999999999',
-        isbn10: null,
-        hardcoverMetadataId: null,
-        authors: ['Ada Lovelace'],
-        status: null,
-        startedAt: null,
-        finishedAt: null,
-        progress: null,
-      },
-    ]);
+    mockLibraryService.findAccessibleLibraryIds.mockImplementation((_user: unknown, excludePasswordProtected?: boolean | string) => {
+      if (excludePasswordProtected === false) return Promise.resolve([9]);
+      return Promise.resolve([9]);
+    });
+    mockRepo.findImportCandidateBooks.mockResolvedValue([localBook({ bookId: 42, isbn13: '9789999999999' })]);
 
     const result = await makeService().getUnmatchedBooks(makeUser());
 
+    expect(mockLibraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(expect.anything(), true);
     expect(mockLibraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(expect.anything(), false);
-    expect(result.state).toBe('empty');
-    expect(result.books).toEqual([]);
+    expect(result.state).toBe('ready');
+    expect(result.books).toHaveLength(1);
+    expect(result.books[0]).toMatchObject({
+      hardcoverBookId: 501,
+      matchedBookId: 42,
+      status: 'read',
+    });
+    expect(result.counts).toEqual({
+      all: 1,
+      want_to_read: 0,
+      reading: 0,
+      read: 1,
+      on_hold: 0,
+      abandoned: 0,
+    });
+    expect(result.unmatchedCounts).toEqual({
+      all: 0,
+      want_to_read: 0,
+      reading: 0,
+      read: 0,
+      on_hold: 0,
+      abandoned: 0,
+    });
   });
 
-  it('returns unmatched books with shelf fields and per-status counts', async () => {
+  it('keeps matchedBookId null for locked private matches while excluding them from unmatchedCounts', async () => {
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverUserBook({
+              book_id: 501,
+              status_id: 3,
+              edition: { id: 21, isbn_13: '9789999999999', isbn_10: null, image: null },
+            }),
+            hardcoverUserBook({
+              id: 1003,
+              book_id: 777,
+              status_id: 3,
+              edition: { id: 30, isbn_13: '9781111111111', isbn_10: null, image: null },
+              book: {
+                id: 777,
+                title: 'Hardcover Only',
+                slug: 'hardcover-only',
+                release_year: 2010,
+                cached_contributors: [],
+                image: null,
+              },
+            }),
+          ],
+        },
+      ],
+    });
+    // Unlocked scope hides Private Collection; locked-inclusive scope still sees it for dedup.
+    mockLibraryService.findAccessibleLibraryIds.mockImplementation((_user: unknown, excludePasswordProtected?: boolean | string) => {
+      if (excludePasswordProtected === false) return Promise.resolve([99]);
+      return Promise.resolve([]);
+    });
+    mockRepo.findImportCandidateBooks.mockImplementation((_userId: number, libraryIds: number[]) => {
+      if (libraryIds.includes(99)) return Promise.resolve([localBook({ bookId: 42, isbn13: '9789999999999' })]);
+      return Promise.resolve([]);
+    });
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(mockLibraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(expect.anything(), true);
+    expect(mockLibraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(expect.anything(), false);
+    expect(result.state).toBe('ready');
+    expect(result.books).toHaveLength(2);
+    expect(result.books.find((book) => book.hardcoverBookId === 501)).toMatchObject({
+      matchedBookId: null,
+      status: 'read',
+    });
+    expect(result.books.find((book) => book.hardcoverBookId === 777)).toMatchObject({
+      matchedBookId: null,
+      status: 'read',
+    });
+    expect(result.counts).toEqual({
+      all: 2,
+      want_to_read: 0,
+      reading: 0,
+      read: 2,
+      on_hold: 0,
+      abandoned: 0,
+    });
+    // Locked private match is excluded from unmatchedCounts so Completed never counts it as Hardcover-only.
+    expect(result.unmatchedCounts).toEqual({
+      all: 1,
+      want_to_read: 0,
+      reading: 0,
+      read: 1,
+      on_hold: 0,
+      abandoned: 0,
+    });
+  });
+
+  it('returns shelf books with date fields, match metadata, and per-status counts', async () => {
     mockClient.query.mockResolvedValue({
       me: [
         {
@@ -166,6 +281,10 @@ describe('HardcoverUnmatchedService', () => {
               book_id: 501,
               status_id: 3,
               rating: null,
+              date_added: '2019-06-01',
+              updated_at: '2026-12-01T12:00:00.000Z',
+              reviewed_at: '2020-02-02T00:00:00.000Z',
+              user_book_reads: [{ finished_at: '2019-12-01' }, { finished_at: null }, { finished_at: '2020-01-15T18:30:00.000Z' }],
               book: {
                 id: 501,
                 title: 'Finished Book',
@@ -203,6 +322,11 @@ describe('HardcoverUnmatchedService', () => {
       releaseYear: 2020,
       slug: 'unmatched-title',
       url: 'https://hardcover.app/books/unmatched-title',
+      dateAdded: '2020-01-15',
+      updatedAt: '2026-12-01T12:00:00.000Z',
+      dateRead: null,
+      reviewedAt: null,
+      matchedBookId: null,
     });
     expect(result.books[1]).toMatchObject({
       hardcoverBookId: 501,
@@ -210,6 +334,11 @@ describe('HardcoverUnmatchedService', () => {
       coverUrl: 'https://covers.example/finished.jpg',
       authors: ['Grace Hopper'],
       url: 'https://hardcover.app/books/finished-book',
+      dateAdded: '2019-06-01',
+      updatedAt: '2026-12-01T12:00:00.000Z',
+      dateRead: '2020-01-15T18:30:00.000Z',
+      reviewedAt: '2020-02-02T00:00:00.000Z',
+      matchedBookId: null,
     });
     expect(result.counts).toEqual({
       all: 2,
@@ -219,7 +348,35 @@ describe('HardcoverUnmatchedService', () => {
       on_hold: 0,
       abandoned: 0,
     });
+    expect(result.unmatchedCounts).toEqual(result.counts);
     expect(JSON.stringify(result)).not.toContain('hc-token');
+  });
+
+  it('maps missing or blank date fields to null and picks the latest finished_at', async () => {
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverUserBook({
+              date_added: '   ',
+              updated_at: null,
+              reviewed_at: undefined,
+              user_book_reads: [{ finished_at: '2021-01-01' }, { finished_at: '2022-05-05T10:00:00Z' }, { finished_at: '' }],
+            }),
+          ],
+        },
+      ],
+    });
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.books[0]).toMatchObject({
+      dateAdded: null,
+      updatedAt: null,
+      reviewedAt: null,
+      dateRead: '2022-05-05T10:00:00Z',
+      matchedBookId: null,
+    });
   });
 
   it('serves cached results on a second call without hitting Hardcover again', async () => {

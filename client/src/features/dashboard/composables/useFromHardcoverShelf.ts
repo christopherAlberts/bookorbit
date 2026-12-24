@@ -1,14 +1,19 @@
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { HardcoverUnmatchedBook, HardcoverUnmatchedBooksResponse, HardcoverUnmatchedShelfStatus } from '@bookorbit/types'
 
 import { fetchHardcoverUnmatchedBooks } from '@/features/hardcover/api/hardcover.api'
+import { type FromHardcoverSort, loadFromHardcoverSort, persistFromHardcoverSort, sortFromHardcoverBooks } from '../lib/from-hardcover-sort'
 
 export type FromHardcoverFilter = 'all' | HardcoverUnmatchedShelfStatus
+export type { FromHardcoverSort }
+
+const EMPTY_COUNTS = { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 }
 
 const EMPTY_RESPONSE: HardcoverUnmatchedBooksResponse = {
   state: 'unconfigured',
   books: [],
-  counts: { all: 0, want_to_read: 0, reading: 0, read: 0, on_hold: 0, abandoned: 0 },
+  counts: { ...EMPTY_COUNTS },
+  unmatchedCounts: { ...EMPTY_COUNTS },
   cachedAt: null,
   stale: false,
   error: null,
@@ -25,11 +30,12 @@ export function useFromHardcoverShelf() {
   const loading = ref(true)
   const refreshing = ref(false)
   const filter = ref<FromHardcoverFilter>('want_to_read')
+  const sort = ref<FromHardcoverSort>(loadFromHardcoverSort('latest'))
   const offline = ref(false)
 
   const books = computed(() => {
-    if (filter.value === 'all') return data.value.books
-    return data.value.books.filter((book) => book.status === filter.value)
+    const filtered = filter.value === 'all' ? data.value.books : data.value.books.filter((book) => book.status === filter.value)
+    return sortFromHardcoverBooks(filtered, sort.value)
   })
 
   const visibleFilters = computed(() => {
@@ -43,6 +49,10 @@ export function useFromHardcoverShelf() {
     if (counts.on_hold > 0) filters.push({ id: 'on_hold', count: counts.on_hold })
     if (counts.abandoned > 0) filters.push({ id: 'abandoned', count: counts.abandoned })
     return filters
+  })
+
+  watch(sort, (next) => {
+    persistFromHardcoverSort(next)
   })
 
   async function load(refresh = false) {
@@ -74,6 +84,10 @@ export function useFromHardcoverShelf() {
     filter.value = next
   }
 
+  function setSort(next: FromHardcoverSort) {
+    sort.value = next
+  }
+
   function refresh() {
     return load(true)
   }
@@ -88,9 +102,11 @@ export function useFromHardcoverShelf() {
     loading,
     refreshing,
     filter,
+    sort,
     offline,
     visibleFilters,
     setFilter,
+    setSort,
     refresh,
     reload: () => load(false),
   }

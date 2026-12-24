@@ -229,9 +229,14 @@ describe('HardcoverController', () => {
   });
 
   it('getUnmatchedBooks delegates to service with refresh flag', async () => {
-    mockUnmatchedService.getUnmatchedBooks.mockResolvedValue({ state: 'ready', books: [], counts: { all: 0 } });
+    mockUnmatchedService.getUnmatchedBooks.mockResolvedValue({
+      state: 'ready',
+      books: [],
+      counts: { all: 0 },
+      unmatchedCounts: { all: 0 },
+    });
     const result = await makeController().getUnmatchedBooks(mockUser as any, true);
-    expect(result).toEqual({ state: 'ready', books: [], counts: { all: 0 } });
+    expect(result).toEqual({ state: 'ready', books: [], counts: { all: 0 }, unmatchedCounts: { all: 0 } });
     expect(mockUnmatchedService.getUnmatchedBooks).toHaveBeenCalledWith(mockUser, true);
   });
 });
