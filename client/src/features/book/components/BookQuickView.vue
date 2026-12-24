@@ -418,16 +418,20 @@ function handleDelete() {
               <div class="border-t pt-4">
                 <div v-if="detail.description">
                   <div
+                    data-test="quick-view-synopsis"
                     class="description-content text-sm leading-relaxed text-foreground transition-all"
                     :class="descriptionExpanded ? '' : 'line-clamp-4'"
                     v-html="safeDescription"
                   />
-                  <button
-                    class="text-xs text-muted-foreground hover:text-foreground mt-1.5 transition-colors"
-                    @click="descriptionExpanded = !descriptionExpanded"
-                  >
-                    {{ descriptionExpanded ? t('book.quickView.showLess') : t('book.quickView.showMore') }}
-                  </button>
+                  <div class="mt-1.5 flex justify-end" data-test="synopsis-expand-row">
+                    <button
+                      type="button"
+                      class="text-xs text-muted-foreground transition-colors hover:text-foreground"
+                      @click="descriptionExpanded = !descriptionExpanded"
+                    >
+                      {{ descriptionExpanded ? t('book.quickView.showLess') : t('book.quickView.showMore') }}
+                    </button>
+                  </div>
                 </div>
                 <p v-else class="text-xs text-muted-foreground italic">{{ t('book.quickView.noDescription') }}</p>
               </div>

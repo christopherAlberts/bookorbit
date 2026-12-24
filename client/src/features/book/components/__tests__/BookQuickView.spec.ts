@@ -311,4 +311,30 @@ describe('BookQuickView', () => {
     const surface = wrapper.get('.book-cover-surface')
     expect(surface.attributes('style')).toContain('aspect-ratio: 2 / 1')
   })
+
+  it('places the description Show more toggle below the synopsis and right-aligned', async () => {
+    detailRef.value = makeDetail({
+      description: '<p>First paragraph.</p><p>Second paragraph long enough to need a disclosure control.</p>',
+    })
+
+    const wrapper = mount(BookQuickView, {
+      props: {
+        open: true,
+        bookId: 42,
+      },
+      global: globalStubs,
+    })
+
+    const synopsis = wrapper.get('[data-test="quick-view-synopsis"]')
+    const toggle = wrapper.findAll('button').find((button) => button.text() === 'Show more')
+    expect(toggle).toBeDefined()
+    expect(synopsis.element.compareDocumentPosition(toggle!.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const expandRow = wrapper.get('[data-test="synopsis-expand-row"]')
+    expect(expandRow.classes()).toEqual(expect.arrayContaining(['flex', 'justify-end']))
+    expect(expandRow.element.contains(toggle!.element)).toBe(true)
+
+    await toggle!.trigger('click')
+    expect(toggle!.text()).toBe('Show less')
+  })
 })

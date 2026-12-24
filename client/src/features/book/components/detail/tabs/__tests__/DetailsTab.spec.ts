@@ -477,6 +477,9 @@ describe('DetailsTab cover surface', () => {
     expect(synopsis.attributes('id')).toBe('book-12-synopsis')
     // Show more / Show less sits under the synopsis text, not beside the heading.
     expect(synopsis.element.compareDocumentPosition(toggle!.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const expandRow = wrapper.get('[data-test="synopsis-expand-row"]')
+    expect(expandRow.classes()).toEqual(expect.arrayContaining(['flex', 'justify-end']))
+    expect(expandRow.element.contains(toggle!.element)).toBe(true)
     await toggle!.trigger('click')
 
     expect(synopsis.classes()).not.toContain('synopsis-copy--clamped')
