@@ -412,17 +412,22 @@ describe('DashboardSettingsSheet', () => {
     const wrapper = await openSheet()
     await openShelvesTab(wrapper)
 
-    const options = limitSelect(wrapper)?.findAll('option') ?? []
-    expect(options.map((option) => option.text())).toEqual(['10 books', '20 books', '50 books', '100 books', 'All'])
-    expect((limitSelect(wrapper)?.element as HTMLSelectElement).value).toBe('20')
+    const select = limitSelect(wrapper)
+    expect(select).toBeDefined()
+    expect(select!.findAll('option').map((option) => option.text())).toEqual(['10 books', '20 books', '50 books', '100 books', 'All'])
+    expect((select!.element as HTMLSelectElement).value).toBe('20')
   })
 
   it('persists All and a numeric limit independently per shelf', async () => {
     const wrapper = await openSheet()
     await openShelvesTab(wrapper)
 
-    await limitSelect(wrapper, 0)?.setValue(0)
-    await limitSelect(wrapper, 1)?.setValue(100)
+    const firstLimit = limitSelect(wrapper, 0)
+    const secondLimit = limitSelect(wrapper, 1)
+    expect(firstLimit).toBeDefined()
+    expect(secondLimit).toBeDefined()
+    await firstLimit!.setValue(0)
+    await secondLimit!.setValue(100)
     const saveButton = wrapper.findAll('button').find((button) => button.text() === en.common.save)
     await saveButton?.trigger('click')
 
