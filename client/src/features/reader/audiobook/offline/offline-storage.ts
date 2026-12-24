@@ -90,7 +90,7 @@ function cardFromDetail(detail: BookDetail, manifest: AudiobookManifest): BookCa
     publishedDate: detail.publishedDate,
     publishedYear: detail.publishedYear,
     language: detail.language,
-    genres: detail.genres,
+    genres: [...(detail.genres ?? [])],
     rating: detail.rating,
     readingProgress: null,
     readStatus: detail.readStatus,
@@ -100,52 +100,92 @@ function cardFromDetail(detail: BookDetail, manifest: AudiobookManifest): BookCa
     metadataScore: detail.metadataScore,
     hasCover: Boolean(manifest.book.hasCover || detail.coverSource),
     hasMetadataLocks: (detail.lockedFields?.length ?? 0) > 0,
-    lockedFields: detail.lockedFields ?? [],
+    lockedFields: [...(detail.lockedFields ?? [])],
     subtitle: detail.subtitle,
     publisher: detail.publisher,
     pageCount: detail.pageCount,
     isbn13: detail.isbn13,
-    narrators: manifest.book.narrators,
-    tags: detail.tags,
-    customMetadata: detail.customMetadata ?? [],
+    narrators: [...manifest.book.narrators],
+    tags: [...(detail.tags ?? [])],
+    customMetadata: [...(detail.customMetadata ?? [])],
   }
 }
 
-async function putCachedResponse(cache: Cache, requestUrl: string, response: Response): Promise<number> {
+type ByteProgressCallback = (loadedInPart: number, partTotal: number | null) => void
+
+const PROGRESS_EMIT_MIN_MS = 100
+
+/** Count bytes into Cache Storage without buffering the whole body in memory. */
+function pipeBodyWithByteCount(
+  body: ReadableStream<Uint8Array>,
+  onBytes: ByteProgressCallback,
+  partTotal: number | null,
+): ReadableStream<Uint8Array> {
+  let loaded = 0
+  const reader = body.getReader()
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read()
+      if (done) {
+        controller.close()
+        return
+      }
+      loaded += value.byteLength
+      onBytes(loaded, partTotal)
+      controller.enqueue(value)
+    },
+    cancel(reason) {
+      return reader.cancel(reason)
+    },
+  })
+}
+
+async function putCachedResponse(cache: Cache, requestUrl: string, response: Response, onBytes?: ByteProgressCallback): Promise<number> {
   const headers = new Headers(response.headers)
   if (!headers.has('Accept-Ranges')) headers.set('Accept-Ranges', 'bytes')
   headers.set('Cache-Control', 'private, max-age=31536000, immutable')
 
   const lengthHeader = headers.get('Content-Length')
-  const knownLength = lengthHeader != null && Number.isFinite(Number(lengthHeader)) ? Number(lengthHeader) : null
+  const knownLength = lengthHeader != null && Number.isFinite(Number(lengthHeader)) && Number(lengthHeader) > 0 ? Number(lengthHeader) : null
+  const report: ByteProgressCallback = onBytes ?? (() => {})
 
-  // Prefer streaming the body when Content-Length is already known so large .m4b files
-  // are not buffered into an ArrayBuffer in the download path.
-  if (knownLength != null && response.body) {
-    await cache.put(requestUrl, new Response(response.body, { status: 200, statusText: 'OK', headers }))
-    return knownLength
+  // Stream when a body is available so large .m4b files are not held as one blob while downloading.
+  if (response.body) {
+    let counted = 0
+    report(0, knownLength)
+    const streamed = pipeBodyWithByteCount(
+      response.body,
+      (loaded, partTotal) => {
+        counted = loaded
+        report(loaded, partTotal)
+      },
+      knownLength,
+    )
+    await cache.put(requestUrl, new Response(streamed, { status: 200, statusText: 'OK', headers }))
+    return knownLength ?? counted
   }
 
   const blob = await response.blob()
+  report(blob.size, knownLength ?? blob.size)
   if (!headers.has('Content-Length')) headers.set('Content-Length', String(blob.size))
   await cache.put(requestUrl, new Response(blob, { status: 200, statusText: 'OK', headers }))
   return blob.size
 }
 
-async function downloadAsset(cache: Cache, bookId: number, assetId: string, signal: AbortSignal): Promise<number> {
+async function downloadAsset(cache: Cache, bookId: number, assetId: string, signal: AbortSignal, onBytes?: ByteProgressCallback): Promise<number> {
   const url = audiobookAssetCacheKey(bookId, assetId)
   const response = await api(url, { signal })
   if (!response.ok) {
     throw new OfflineStorageError('network', `Failed to download audio part (${response.status})`)
   }
-  return putCachedResponse(cache, url, response)
+  return putCachedResponse(cache, url, response, onBytes)
 }
 
-async function downloadCover(cache: Cache, bookId: number, signal: AbortSignal): Promise<number> {
+async function downloadCover(cache: Cache, bookId: number, signal: AbortSignal, onBytes?: ByteProgressCallback): Promise<number> {
   const url = audiobookCoverCacheKey(bookId)
   const response = await api(`/api/v1/books/${bookId}/cover`, { signal })
   if (!response.ok) return 0
-  return putCachedResponse(cache, url, response)
+  return putCachedResponse(cache, url, response, onBytes)
 }
 
 async function removeCachedBook(bookId: number, assetIds: string[]): Promise<void> {
@@ -294,38 +334,81 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
   try {
     const cache = await openOfflineCache()
     let bytesDownloaded = 0
+    let effectiveTotal = bytesTotal
     const assets = manifest.assets
+    let lastEmitAt = 0
+    let lastEmittedProgress = -1
+    let lastPersistedProgress = 0
+
+    function downloadPercent(downloaded: number, total: number): number {
+      if (total > 0) return Math.min(99, Math.max(0, Math.round((downloaded / total) * 100)))
+      if (assets.length === 0) return 0
+      return 0
+    }
+
+    function emitLive(force = false) {
+      const progress = downloadPercent(bytesDownloaded, effectiveTotal)
+      const now = Date.now()
+      // Emit on whole-percent changes immediately; otherwise throttle chunk spam.
+      if (!force && progress === lastEmittedProgress && now - lastEmitAt < PROGRESS_EMIT_MIN_MS) return
+      lastEmitAt = now
+      lastEmittedProgress = progress
+      emit({
+        bookId,
+        status: 'downloading',
+        progress,
+        bytesDownloaded,
+        bytesTotal: effectiveTotal,
+      })
+    }
+
+    async function persistCheckpoint(force = false) {
+      const progress = downloadPercent(bytesDownloaded, effectiveTotal)
+      if (!force && progress < lastPersistedProgress + 5 && bytesDownloaded > 0) return
+      lastPersistedProgress = progress
+      record = {
+        ...record,
+        status: 'downloading',
+        progress,
+        bytesDownloaded,
+        bytesTotal: Math.max(effectiveTotal, bytesDownloaded),
+        updatedAt: nowIso(),
+      }
+      effectiveTotal = record.bytesTotal
+      await putOfflineBook(record)
+      emitLive(true)
+    }
 
     for (let index = 0; index < assets.length; index++) {
       if (controller.signal.aborted) {
         throw new OfflineStorageError('cancelled', 'Download cancelled')
       }
       const asset = assets[index]!
-      const partBytes = await downloadAsset(cache, bookId, asset.assetId, controller.signal)
-      bytesDownloaded += partBytes
-      const progress = assets.length === 0 ? 100 : Math.min(99, Math.round(((index + 1) / assets.length) * 100))
-      record = {
-        ...record,
-        status: 'downloading',
-        progress,
-        bytesDownloaded,
-        bytesTotal: Math.max(bytesTotal, bytesDownloaded),
-        updatedAt: nowIso(),
-      }
-      await putOfflineBook(record)
-      emit({
-        bookId,
-        status: 'downloading',
-        progress,
-        bytesDownloaded: record.bytesDownloaded,
-        bytesTotal: record.bytesTotal,
+      const baseBytes = bytesDownloaded
+      const partBytes = await downloadAsset(cache, bookId, asset.assetId, controller.signal, (loadedInPart, partTotal) => {
+        bytesDownloaded = baseBytes + loadedInPart
+        if (partTotal != null && partTotal > 0) {
+          const remainingKnown = assets.slice(index + 1).reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0)
+          effectiveTotal = Math.max(bytesTotal, baseBytes + partTotal + remainingKnown)
+        } else if (bytesDownloaded > effectiveTotal) {
+          effectiveTotal = bytesDownloaded
+        }
+        emitLive(false)
       })
+      bytesDownloaded = baseBytes + partBytes
+      effectiveTotal = Math.max(effectiveTotal, bytesDownloaded)
+      // Persist on each part boundary so a reload can resume metadata, without writing every chunk.
+      await persistCheckpoint(true)
     }
 
     if (record.hasCover) {
       try {
-        const coverBytes = await downloadCover(cache, bookId, controller.signal)
-        bytesDownloaded += coverBytes
+        const baseBytes = bytesDownloaded
+        const coverBytes = await downloadCover(cache, bookId, controller.signal, (loadedInPart) => {
+          bytesDownloaded = baseBytes + loadedInPart
+          emitLive(false)
+        })
+        bytesDownloaded = baseBytes + coverBytes
       } catch {
         // Cover is optional for playback; keep the audio download.
       }
@@ -336,7 +419,7 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
       status: 'ready',
       progress: 100,
       bytesDownloaded,
-      bytesTotal: Math.max(record.bytesTotal, bytesDownloaded),
+      bytesTotal: Math.max(effectiveTotal, bytesDownloaded),
       errorMessage: null,
       updatedAt: nowIso(),
     }

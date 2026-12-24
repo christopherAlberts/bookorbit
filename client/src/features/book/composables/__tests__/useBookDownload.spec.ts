@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Component } from 'vue'
 
 import type { DownloadProgress } from '@/lib/download'
 
 const toastMock = vi.hoisted(() => ({
-  loading: vi.fn<(message: string, data?: { id?: string | number }) => string>().mockReturnValue('toast-id'),
+  custom: vi
+    .fn<(component: Component, data?: { id?: string | number; componentProps?: Record<string, unknown> }) => string>()
+    .mockReturnValue('toast-id'),
   dismiss: vi.fn<(id: string) => void>(),
   error: vi.fn<(message: string) => void>(),
 }))
@@ -27,11 +30,15 @@ async function loadComposable() {
   return (await import('../useBookDownload')).useBookDownload
 }
 
+function toastMessages() {
+  return toastMock.custom.mock.calls.map((call) => String(call[1]?.componentProps?.message ?? ''))
+}
+
 describe('useBookDownload', () => {
   beforeEach(() => {
     vi.resetModules()
-    toastMock.loading.mockClear()
-    toastMock.loading.mockReturnValue('toast-id')
+    toastMock.custom.mockClear()
+    toastMock.custom.mockReturnValue('toast-id')
     toastMock.dismiss.mockClear()
     toastMock.error.mockClear()
     downloadMock.downloadFromUrl.mockClear()
@@ -142,8 +149,8 @@ describe('useBookDownload', () => {
 describe('useBookDownload progress reporting', () => {
   beforeEach(() => {
     vi.resetModules()
-    toastMock.loading.mockClear()
-    toastMock.loading.mockReturnValue('toast-id')
+    toastMock.custom.mockClear()
+    toastMock.custom.mockReturnValue('toast-id')
     toastMock.dismiss.mockClear()
     toastMock.error.mockClear()
     downloadMock.downloadFromUrl.mockClear()
@@ -156,21 +163,27 @@ describe('useBookDownload progress reporting', () => {
 
     await downloadFile(42)
 
-    expect(toastMock.loading).not.toHaveBeenCalled()
+    expect(toastMock.custom).not.toHaveBeenCalled()
     expect(toastMock.dismiss).not.toHaveBeenCalled()
   })
 
-  it('raises a toast as soon as a buffered single-file download starts', async () => {
+  it('raises a toast with a progress bar as soon as a buffered single-file download starts', async () => {
     downloadMock.downloadFromUrl.mockImplementation(async (_url, _fallback, onProgress) => {
       onProgress?.({ loaded: 0, total: null })
     })
 
     const useBookDownload = await loadComposable()
-    const { downloadFile } = useBookDownload()
+    const { downloadFile, downloadProgress } = useBookDownload()
 
     await downloadFile(42)
 
-    expect(toastMock.loading).toHaveBeenCalledWith('Preparing download...')
+    expect(toastMessages()).toEqual(['Preparing download...'])
+    expect(toastMock.custom.mock.calls[0]?.[1]?.componentProps).toMatchObject({
+      message: 'Preparing download...',
+      loaded: 0,
+      total: null,
+    })
+    expect(downloadProgress.value).toBeNull()
     expect(toastMock.dismiss).toHaveBeenCalledWith('toast-id')
   })
 
@@ -186,11 +199,7 @@ describe('useBookDownload progress reporting', () => {
 
     await downloadFile(42)
 
-    expect(toastMock.loading.mock.calls.map((call) => call[0])).toEqual([
-      'Preparing download...',
-      'Downloading 0% of 100 MB',
-      'Downloading 42% of 100 MB',
-    ])
+    expect(toastMessages()).toEqual(['Preparing download...', 'Downloading 0% of 100 MB', 'Downloading 42% of 100 MB'])
   })
 
   it('updates the one toast in place instead of stacking a new one per chunk', async () => {
@@ -204,8 +213,8 @@ describe('useBookDownload progress reporting', () => {
 
     await downloadFile(42)
 
-    expect(toastMock.loading.mock.calls[0]?.[1]).toBeUndefined()
-    expect(toastMock.loading.mock.calls[1]?.[1]).toEqual({ id: 'toast-id' })
+    expect(toastMock.custom.mock.calls[0]?.[1]?.id).toBeUndefined()
+    expect(toastMock.custom.mock.calls[1]?.[1]?.id).toBe('toast-id')
     expect(toastMock.dismiss).toHaveBeenCalledTimes(1)
   })
 
@@ -221,11 +230,7 @@ describe('useBookDownload progress reporting', () => {
 
     await downloadFile(42)
 
-    expect(toastMock.loading.mock.calls.map((call) => call[0])).toEqual([
-      'Downloading 0% of 100 MB',
-      'Downloading 1% of 100 MB',
-      'Downloading 2% of 100 MB',
-    ])
+    expect(toastMessages()).toEqual(['Downloading 0% of 100 MB', 'Downloading 1% of 100 MB', 'Downloading 2% of 100 MB'])
   })
 
   it('falls back to transferred bytes when the response declares no length', async () => {
@@ -239,7 +244,7 @@ describe('useBookDownload progress reporting', () => {
 
     await downloadFile(42)
 
-    expect(toastMock.loading.mock.calls.map((call) => call[0])).toEqual(['Preparing download...', 'Downloading 5 MB'])
+    expect(toastMessages()).toEqual(['Preparing download...', 'Downloading 5 MB'])
   })
 
   it('keeps the export label until real progress replaces it', async () => {
@@ -253,7 +258,7 @@ describe('useBookDownload progress reporting', () => {
 
     await exportBooks([1, 2, 3], false)
 
-    expect(toastMock.loading.mock.calls.map((call) => call[0])).toEqual(['Preparing 3 books for download...', 'Downloading 25% of 100 byte'])
+    expect(toastMessages()).toEqual(['Preparing 3 books for download...', 'Downloading 25% of 100 byte'])
   })
 
   it('pluralises the export label for a single book', async () => {
@@ -262,7 +267,7 @@ describe('useBookDownload progress reporting', () => {
 
     await exportBooks([7], false)
 
-    expect(toastMock.loading).toHaveBeenCalledWith('Preparing 1 book for download...')
+    expect(toastMessages()).toEqual(['Preparing 1 book for download...'])
   })
 
   it('dismisses the progress toast when a buffered download fails', async () => {
@@ -279,5 +284,27 @@ describe('useBookDownload progress reporting', () => {
     expect(toastMock.error).toHaveBeenCalledWith('Download failed')
     expect(toastMock.dismiss).toHaveBeenCalledWith('toast-id')
     expect(isDownloading.value).toBe(false)
+  })
+
+  it('exposes live downloadProgress for an inline progress bar', async () => {
+    const useBookDownload = await loadComposable()
+    const { downloadFile, downloadProgress } = useBookDownload()
+
+    let seenLoaded = -1
+    let seenTotal: number | null = null
+    let seenMessage = ''
+    downloadMock.downloadFromUrl.mockImplementation(async (_url, _fallback, onProgress) => {
+      onProgress?.({ loaded: 40, total: 100 })
+      seenLoaded = downloadProgress.value?.loaded ?? -1
+      seenTotal = downloadProgress.value?.total ?? null
+      seenMessage = downloadProgress.value?.message ?? ''
+    })
+
+    await downloadFile(42)
+
+    expect(seenLoaded).toBe(40)
+    expect(seenTotal).toBe(100)
+    expect(seenMessage).toContain('40%')
+    expect(downloadProgress.value).toBeNull()
   })
 })

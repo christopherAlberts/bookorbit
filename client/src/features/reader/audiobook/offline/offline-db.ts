@@ -1,7 +1,10 @@
 import type { OfflineAudiobookRecord, OfflineListeningHistoryItem, OfflinePlaybackProgressItem } from '@bookorbit/types'
+import { toCloneable } from './cloneable'
 
 const DB_NAME = 'bookorbit-audiobook-offline'
 const DB_VERSION = 1
+
+export { toCloneable } from './cloneable'
 
 export const OFFLINE_STORE = {
   books: 'books',
@@ -75,8 +78,9 @@ async function withStore<T>(storeName: StoreName, mode: IDBTransactionMode, run:
 }
 
 export async function putOfflineBook(record: OfflineAudiobookRecord): Promise<void> {
+  const plain = toCloneable(record)
   await withStore(OFFLINE_STORE.books, 'readwrite', async (store) => {
-    await reqToPromise(store.put(record))
+    await reqToPromise(store.put(plain))
   })
 }
 
@@ -106,8 +110,9 @@ export async function listReadyOfflineBooks(userId: number): Promise<OfflineAudi
 }
 
 export async function enqueueProgressItem(item: OfflinePlaybackProgressItem): Promise<void> {
+  const plain = toCloneable(item)
   await withStore(OFFLINE_STORE.progressQueue, 'readwrite', async (store) => {
-    await reqToPromise(store.put(item))
+    await reqToPromise(store.put(plain))
   })
 }
 
@@ -126,14 +131,16 @@ export async function deleteProgressItem(id: string): Promise<void> {
 }
 
 export async function updateProgressItem(item: OfflinePlaybackProgressItem): Promise<void> {
+  const plain = toCloneable(item)
   await withStore(OFFLINE_STORE.progressQueue, 'readwrite', async (store) => {
-    await reqToPromise(store.put(item))
+    await reqToPromise(store.put(plain))
   })
 }
 
 export async function enqueueListeningHistoryItem(item: OfflineListeningHistoryItem): Promise<void> {
+  const plain = toCloneable(item)
   await withStore(OFFLINE_STORE.listeningHistoryQueue, 'readwrite', async (store) => {
-    await reqToPromise(store.put(item))
+    await reqToPromise(store.put(plain))
   })
 }
 
@@ -152,21 +159,23 @@ export async function deleteListeningHistoryItem(id: string): Promise<void> {
 }
 
 export async function updateListeningHistoryItem(item: OfflineListeningHistoryItem): Promise<void> {
+  const plain = toCloneable(item)
   await withStore(OFFLINE_STORE.listeningHistoryQueue, 'readwrite', async (store) => {
-    await reqToPromise(store.put(item))
+    await reqToPromise(store.put(plain))
   })
 }
 
 /** Replace an in-flight book progress write that shares the same operationId (idempotent retry). */
 export async function upsertProgressByOperationId(item: OfflinePlaybackProgressItem): Promise<void> {
+  const plain = toCloneable(item)
   await withStore(OFFLINE_STORE.progressQueue, 'readwrite', async (store) => {
     const index = store.index('byBook')
-    const existing = (await reqToPromise(index.getAll(item.bookId))) as OfflinePlaybackProgressItem[]
+    const existing = (await reqToPromise(index.getAll(plain.bookId))) as OfflinePlaybackProgressItem[]
     for (const row of existing) {
-      if (row.operationId === item.operationId) {
+      if (row.operationId === plain.operationId) {
         await reqToPromise(store.delete(row.id))
       }
     }
-    await reqToPromise(store.put(item))
+    await reqToPromise(store.put(plain))
   })
 }

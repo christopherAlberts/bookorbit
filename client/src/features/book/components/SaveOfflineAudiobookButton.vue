@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import type { AudiobookManifest, BookDetail } from '@bookorbit/types'
 import { isAudioFormat } from '@bookorbit/types'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import ByteProgressBar from '@/features/book/components/ByteProgressBar.vue'
 import { formatBytes } from '@/lib/formatting'
 import { toast } from 'vue-sonner'
 import { api } from '@/lib/api'
@@ -31,10 +32,31 @@ watch(
 )
 
 const progressPercent = computed(() => Math.max(0, Math.min(100, record.value?.progress ?? 0)))
+const bytesDownloaded = computed(() => Math.max(0, record.value?.bytesDownloaded ?? 0))
+const bytesTotal = computed(() => {
+  const total = record.value?.bytesTotal ?? 0
+  return total > 0 ? total : null
+})
 const sizeLabel = computed(() => {
   const bytes = record.value?.bytesDownloaded ?? record.value?.bytesTotal
   if (bytes == null || bytes <= 0) return null
   return formatBytes(bytes)
+})
+const savingLabel = computed(() => {
+  const percent = progressPercent.value
+  const downloaded = bytesDownloaded.value
+  const total = bytesTotal.value
+  if (total != null && total > 0 && downloaded > 0) {
+    return t('book.offline.savingBytes', {
+      percent,
+      transferred: formatBytes(downloaded),
+      total: formatBytes(total),
+    })
+  }
+  if (downloaded > 0 && total == null) {
+    return t('book.offline.savingBytesIndeterminate', { transferred: formatBytes(downloaded) })
+  }
+  return t('book.offline.savingPercent', { percent })
 })
 
 async function handleSave() {
@@ -126,7 +148,7 @@ async function handleRemove() {
           disabled
         >
           <Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
-          <span>{{ t('book.offline.savingPercent', { percent: progressPercent }) }}</span>
+          <span class="truncate">{{ savingLabel }}</span>
         </button>
         <button
           type="button"
@@ -138,15 +160,7 @@ async function handleRemove() {
           <X class="size-3.5" aria-hidden="true" />
         </button>
       </div>
-      <div
-        class="h-1.5 overflow-hidden rounded-full bg-muted"
-        role="progressbar"
-        :aria-valuenow="progressPercent"
-        aria-valuemin="0"
-        aria-valuemax="100"
-      >
-        <div class="h-full bg-sky-500 transition-[width] duration-200" :style="{ width: `${progressPercent}%` }" />
-      </div>
+      <ByteProgressBar :loaded="bytesDownloaded" :total="bytesTotal" :label="savingLabel" data-testid="save-offline-progress" />
     </div>
 
     <div v-else class="flex flex-col gap-1">

@@ -54,14 +54,36 @@ describe('downloadFromUrl', () => {
     expect(removeSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('stays silent on the link path, where the browser owns the download indicator', async () => {
+  it('uses the buffered progress path whenever onProgress is provided, including desktop', async () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const onProgress = vi.fn<(progress: DownloadProgress) => void>()
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-url')
+    mocks.api.mockResolvedValue(
+      streamingResponse([new Uint8Array(40), new Uint8Array(60)], {
+        'Content-Length': '100',
+        'Content-Type': 'application/epub+zip',
+      }),
+    )
+    const seen: DownloadProgress[] = []
 
     const { downloadFromUrl } = await import('../download')
-    await downloadFromUrl('/api/v1/books/files/42/download', 'book', onProgress)
+    await downloadFromUrl('/api/v1/books/files/42/download', 'book', (p) => seen.push({ ...p }))
 
-    expect(onProgress).not.toHaveBeenCalled()
+    expect(mocks.api).toHaveBeenCalledWith('/api/v1/books/files/42/download')
+    expect(seen).toEqual([
+      { loaded: 0, total: null },
+      { loaded: 0, total: 100 },
+      { loaded: 40, total: 100 },
+      { loaded: 100, total: 100 },
+    ])
+  })
+
+  it('keeps the silent link hand-off when the caller does not ask for progress', async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    const { downloadFromUrl } = await import('../download')
+    await downloadFromUrl('/api/v1/books/files/42/download', 'book')
+
+    expect(mocks.api).not.toHaveBeenCalled()
   })
 
   it('hands an iOS home-screen web app a blob so the app is never navigated away', async () => {
