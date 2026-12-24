@@ -101,10 +101,10 @@ describe('DashboardService', () => {
     dashboardRepo.findUpNextInSeriesBookIds.mockResolvedValue([4, 2]);
     dashboardRepo.findRecentlyAddedBookIds.mockResolvedValue([5]);
 
-    await expect(service.getScrollerBookIds(ScrollerType.UP_NEXT_IN_SERIES, user, 500, { excludeAudioOnly: true })).resolves.toEqual([4, 2]);
+    await expect(service.getScrollerBookIds(ScrollerType.UP_NEXT_IN_SERIES, user, 999, { excludeAudioOnly: true })).resolves.toEqual([4, 2]);
     await expect(service.getScrollerBookIds(ScrollerType.RECENTLY_ADDED, user, 12)).resolves.toEqual([5]);
 
-    expect(dashboardRepo.findUpNextInSeriesBookIds).toHaveBeenCalledWith([10], 8, 50, EMPTY_CONTENT_FILTER_RULES, { excludeAudioOnly: true });
+    expect(dashboardRepo.findUpNextInSeriesBookIds).toHaveBeenCalledWith([10], 8, 500, EMPTY_CONTENT_FILTER_RULES, { excludeAudioOnly: true });
     expect(dashboardRepo.findRecentlyAddedBookIds).toHaveBeenCalledWith([10], 12, EMPTY_CONTENT_FILTER_RULES, {});
   });
 
@@ -134,11 +134,11 @@ describe('DashboardService', () => {
     const user = makeUser({ id: 7, settings: { dashboardConfig: { libraryIds: [12] } } });
     const items = [{ id: 11 }, { id: 12 }];
     libraryService.findAccessibleLibraryIds.mockResolvedValue([10, 12]);
-    smartScopeService.executeSmartScope.mockResolvedValue({ items, total: 2, page: 0, size: 50 });
+    smartScopeService.executeSmartScope.mockResolvedValue({ items, total: 2, page: 0, size: 500 });
 
     const result = await service.getScroller(ScrollerType.SMART_SCOPE, user, 999, 88);
 
-    expect(smartScopeService.executeSmartScope).toHaveBeenCalledWith(88, user, 0, 50, undefined, [12]);
+    expect(smartScopeService.executeSmartScope).toHaveBeenCalledWith(88, user, 0, 500, undefined, [12]);
     expect(result).toEqual({ books: items, total: 2 });
   });
 
@@ -206,7 +206,7 @@ describe('DashboardService', () => {
 
     const result = await service.getScroller(ScrollerType.CONTINUE_READING, user, 500);
 
-    expect(dashboardRepo.findContinueReadingBookIds).toHaveBeenCalledWith([301], 9, 50, EMPTY_CONTENT_FILTER_RULES, {});
+    expect(dashboardRepo.findContinueReadingBookIds).toHaveBeenCalledWith([301], 9, 500, EMPTY_CONTENT_FILTER_RULES, {});
     expect(dashboardRepo.countContinueReadingBooks).toHaveBeenCalledWith([301], 9, EMPTY_CONTENT_FILTER_RULES);
     expect(result.books.map((card) => card.id)).toEqual([4]);
     expect(result.total).toBe(37);
@@ -221,7 +221,7 @@ describe('DashboardService', () => {
 
     const result = await service.getScroller(ScrollerType.CONTINUE_LISTENING, user, 500);
 
-    expect(dashboardRepo.findContinueListeningBookIds).toHaveBeenCalledWith([302, 303], 14, 50, EMPTY_CONTENT_FILTER_RULES, {});
+    expect(dashboardRepo.findContinueListeningBookIds).toHaveBeenCalledWith([302, 303], 14, 500, EMPTY_CONTENT_FILTER_RULES, {});
     expect(bookReadService.findCardsByBookIds).toHaveBeenCalledWith([6], 14);
     expect(result.books.map((card) => card.id)).toEqual([6]);
   });

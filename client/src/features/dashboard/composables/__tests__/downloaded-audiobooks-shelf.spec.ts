@@ -124,4 +124,21 @@ describe('downloaded-audiobooks shelf', () => {
     await vi.waitFor(() => expect(scroller.loading.value).toBe(false))
     expect(scroller.books.value).toEqual([])
   })
+
+  it('honors a shelf limit above the old twenty-book default while still excluding private libraries', async () => {
+    listDeviceReadyOfflineBooks.mockResolvedValue(Array.from({ length: 35 }, (_, index) => record(index + 1, index === 5, `Book ${index + 1}`)))
+
+    const { useDashboardScroller } = await import('../useDashboardScroller')
+    let scroller!: ReturnType<typeof useDashboardScroller>
+    mount({
+      setup() {
+        scroller = useDashboardScroller('downloaded-audiobooks', 30)
+        return () => null
+      },
+    })
+
+    await vi.waitFor(() => expect(scroller.loading.value).toBe(false))
+    expect(scroller.books.value).toHaveLength(30)
+    expect(scroller.books.value.some((book) => book.id === 6)).toBe(false)
+  })
 })

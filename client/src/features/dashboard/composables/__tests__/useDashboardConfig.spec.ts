@@ -341,7 +341,7 @@ describe('useDashboardConfig', () => {
         label: '',
         enabled: 'true',
         order: 42,
-        limit: 0,
+        limit: -3,
         smartScopeId: 23,
       },
     ] as unknown as ScrollerConfig[]
@@ -541,5 +541,55 @@ describe('useDashboardConfig', () => {
     expect(setItemSpy).not.toHaveBeenCalled()
 
     setItemSpy.mockRestore()
+  })
+
+  it('defaults a legacy shelf without limit to 20 without resetting the layout version', async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        scrollers: [{ id: '7', type: 'completed', label: 'Completed', enabled: true, order: 1, rows: 2 }],
+        shelfLayout: 'two-columns',
+        defaultsVersion: 4,
+      }),
+    )
+
+    const { DASHBOARD_DEFAULTS_VERSION, useDashboardConfig } = await import('../useDashboardConfig')
+    const { scrollers, shelfLayout } = useDashboardConfig()
+
+    expect(scrollers.value).toEqual([{ id: '7', type: 'completed', label: 'Completed', enabled: true, order: 1, limit: 20, rows: 2 }])
+    expect(shelfLayout.value).toBe('two-columns')
+    expect(DASHBOARD_DEFAULTS_VERSION).toBe(4)
+    expect(storedConfig().defaultsVersion).toBe(4)
+  })
+
+  it('persists All and numeric per-shelf limits', async () => {
+    const { DASHBOARD_SCROLLER_LIMIT_ALL } = await import('@bookorbit/types')
+    const { useDashboardConfig } = await import('../useDashboardConfig')
+    const { scrollers, saveScrollers } = useDashboardConfig()
+
+    saveScrollers([
+      { id: '7', type: 'completed', label: 'Completed', enabled: true, order: 1, limit: DASHBOARD_SCROLLER_LIMIT_ALL, rows: 1 },
+      { id: '2', type: 'recently-added', label: 'Recently Added', enabled: true, order: 2, limit: 100, rows: 2 },
+    ])
+
+    expect(scrollers.value.map((scroller) => scroller.limit)).toEqual([DASHBOARD_SCROLLER_LIMIT_ALL, 100])
+    expect(storedConfig().scrollers.map((scroller) => scroller.limit)).toEqual([DASHBOARD_SCROLLER_LIMIT_ALL, 100])
+  })
+
+  it('reads a stored All sentinel without turning it into the default 20', async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        scrollers: [{ id: '7', type: 'completed', label: 'Completed', enabled: true, order: 1, limit: 0, rows: 1 }],
+        shelfLayout: 'wide',
+        defaultsVersion: 4,
+      }),
+    )
+
+    const { DASHBOARD_SCROLLER_LIMIT_ALL } = await import('@bookorbit/types')
+    const { useDashboardConfig } = await import('../useDashboardConfig')
+    const { scrollers } = useDashboardConfig()
+
+    expect(scrollers.value[0]?.limit).toBe(DASHBOARD_SCROLLER_LIMIT_ALL)
   })
 })

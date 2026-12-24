@@ -1,10 +1,17 @@
 import { computed, ref, watch } from 'vue'
 
-import { SCROLLER_TYPES, type DashboardShelfConfig, type DashboardShelfLayout, type ScrollerConfig, type ScrollerType } from '@bookorbit/types'
+import {
+  DASHBOARD_SCROLLER_DEFAULT_LIMIT,
+  SCROLLER_TYPES,
+  type DashboardShelfConfig,
+  type DashboardShelfLayout,
+  type ScrollerConfig,
+  type ScrollerType,
+} from '@bookorbit/types'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { api } from '@/lib/api'
-import { normalizeShelfRows } from '../lib/shelf-rows'
+import { normalizeShelfLimit, normalizeShelfRows } from '../lib/shelf-rows'
 
 const STORAGE_KEY = 'bookorbit:dashboard:config'
 const MAX_SCROLLERS = 11
@@ -25,15 +32,23 @@ interface StoredDashboardConfig {
 }
 
 export const DEFAULT_SCROLLERS: ScrollerConfig[] = [
-  { id: '2', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: 20, rows: 1 },
-  { id: '3', type: 'random', label: 'Discover Something New', enabled: true, order: 2, limit: 20, rows: 1 },
-  { id: '1', type: 'continue-reading', label: 'Continue Reading', enabled: true, order: 3, limit: 20, rows: 1 },
-  { id: '5', type: 'continue-listening', label: 'Continue Listening', enabled: true, order: 4, limit: 20, rows: 1 },
-  { id: '7', type: 'completed', label: 'Completed', enabled: true, order: 5, limit: 20, rows: 1 },
-  { id: '8', type: 'downloaded-audiobooks', label: 'Downloaded Audiobooks', enabled: true, order: 6, limit: 20, rows: 1 },
-  { id: '6', type: 'want-to-read', label: 'Want to Read', enabled: false, order: 7, limit: 20, rows: 1 },
-  { id: '4', type: 'up-next-in-series', label: 'Up Next in Series', enabled: false, order: 8, limit: 20, rows: 1 },
-  { id: '9', type: 'from-hardcover', label: 'From Hardcover', enabled: true, order: 9, limit: 20, rows: 1 },
+  { id: '2', type: 'recently-added', label: 'Recently Added', enabled: true, order: 1, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
+  { id: '3', type: 'random', label: 'Discover Something New', enabled: true, order: 2, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
+  { id: '1', type: 'continue-reading', label: 'Continue Reading', enabled: true, order: 3, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
+  { id: '5', type: 'continue-listening', label: 'Continue Listening', enabled: true, order: 4, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
+  { id: '7', type: 'completed', label: 'Completed', enabled: true, order: 5, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
+  {
+    id: '8',
+    type: 'downloaded-audiobooks',
+    label: 'Downloaded Audiobooks',
+    enabled: true,
+    order: 6,
+    limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT,
+    rows: 1,
+  },
+  { id: '6', type: 'want-to-read', label: 'Want to Read', enabled: false, order: 7, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
+  { id: '4', type: 'up-next-in-series', label: 'Up Next in Series', enabled: false, order: 8, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
+  { id: '9', type: 'from-hardcover', label: 'From Hardcover', enabled: true, order: 9, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
 ]
 
 // Persisted-only. Shelf headings and the type selector resolve their text from the active
@@ -86,15 +101,6 @@ function normalizeBoolean(value: unknown, fallback: boolean): boolean {
   return fallback
 }
 
-function normalizePositiveNumber(value: unknown, fallback: number): number {
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
-  if (typeof value === 'string') {
-    const parsed = Number(value)
-    if (Number.isFinite(parsed) && parsed > 0) return parsed
-  }
-  return fallback
-}
-
 function normalizeSmartScopeId(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
   if (typeof value === 'string') {
@@ -126,7 +132,7 @@ function normalizeScroller(value: unknown, index: number): ScrollerConfig | null
     label,
     enabled: normalizeBoolean(raw.enabled, true),
     order: index + 1,
-    limit: normalizePositiveNumber(raw.limit, 20),
+    limit: normalizeShelfLimit(raw.limit, DASHBOARD_SCROLLER_DEFAULT_LIMIT),
     rows: normalizeShelfRows(raw.rows),
     ...(smartScopeId === undefined ? {} : { smartScopeId }),
   }
@@ -321,7 +327,7 @@ export function useDashboardConfig() {
       label: SCROLLER_LABELS[type],
       enabled: true,
       order: scrollers.value.length + 1,
-      limit: 20,
+      limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT,
       rows: 1,
     })
     save()

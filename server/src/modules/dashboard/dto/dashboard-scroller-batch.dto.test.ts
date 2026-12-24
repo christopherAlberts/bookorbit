@@ -15,7 +15,7 @@ describe('DashboardScrollerBatchDto', () => {
     const dto = plainToInstance(DashboardScrollerBatchDto, {
       items: [
         { id: 'recent', type: 'recently-added', limit: 20 },
-        { id: 'scope', type: 'smart-scope', limit: 50, smartScopeId: 7 },
+        { id: 'scope', type: 'smart-scope', limit: DASHBOARD_SCROLLER_MAX_LIMIT, smartScopeId: 7 },
       ],
     });
 

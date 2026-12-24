@@ -9,8 +9,9 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { useSmartScopes } from '@/features/smart-scope/composables/useSmartScopes'
 import { useLibraries } from '@/features/library/composables/useLibraries'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
+import { DASHBOARD_SCROLLER_DEFAULT_LIMIT } from '@bookorbit/types'
 import { DEFAULT_SCROLLERS, SCROLLER_LABELS, SHELF_LAYOUT, useDashboardConfig, type DashboardShelfLayout } from '../composables/useDashboardConfig'
-import { SHELF_ROW_OPTIONS } from '../lib/shelf-rows'
+import { SHELF_ROW_OPTIONS, isShelfLimitAll, shelfLimitSelectOptions } from '../lib/shelf-rows'
 import { useDashboardLabels } from '../composables/useDashboardLabels'
 import { useDashboardWidgets } from '../composables/useDashboardWidgets'
 import { useDraggableList } from '../composables/useDraggableList'
@@ -155,13 +156,22 @@ function addScroller() {
     label: SCROLLER_LABELS['recently-added'],
     enabled: true,
     order: draft.value.length + 1,
-    limit: 20,
+    limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT,
     rows: 1,
   })
 }
 
 function setShelfRows(scroller: ScrollerConfig, rows: number) {
   scroller.rows = rows
+}
+
+function shelfLimitOptionsFor(scroller: ScrollerConfig): number[] {
+  return shelfLimitSelectOptions(scroller.limit)
+}
+
+function shelfLimitLabel(limit: number): string {
+  if (isShelfLimitAll(limit)) return t('dashboard.settings.shelfLimit.all')
+  return t('dashboard.settings.shelfLimit.option', { count: limit })
 }
 
 function toggleShelf(scroller: ScrollerConfig) {
@@ -423,7 +433,8 @@ function handleCancel() {
           </fieldset>
 
           <p class="text-xs text-muted-foreground">{{ t('dashboard.settings.reorderHintShelf') }}</p>
-          <p class="mb-4 mt-1 text-xs text-muted-foreground">{{ t('dashboard.settings.shelfRows.hint') }}</p>
+          <p class="mt-1 text-xs text-muted-foreground">{{ t('dashboard.settings.shelfRows.hint') }}</p>
+          <p class="mb-4 mt-1 text-xs text-muted-foreground">{{ t('dashboard.settings.shelfLimit.hint') }}</p>
 
           <div class="space-y-2">
             <div
@@ -530,6 +541,22 @@ function handleCancel() {
                 >
                   <Trash2 :size="14" />
                 </button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 border-t border-border/50 px-3 pb-2.5 pt-2">
+                <label class="text-[11px] font-medium text-muted-foreground" :for="`shelf-limit-${scroller.id}`">{{
+                  t('dashboard.settings.shelfLimit.label')
+                }}</label>
+                <select
+                  :id="`shelf-limit-${scroller.id}`"
+                  v-model.number="scroller.limit"
+                  data-testid="shelf-limit"
+                  class="h-8 min-w-[7.5rem] grow appearance-none rounded-md border border-input bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring sm:grow-0"
+                >
+                  <option v-for="limitOption in shelfLimitOptionsFor(scroller)" :key="limitOption" :value="limitOption">
+                    {{ shelfLimitLabel(limitOption) }}
+                  </option>
+                </select>
               </div>
 
               <!-- SmartScope picker (shown only when type = smartScope) -->
