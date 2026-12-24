@@ -36,7 +36,7 @@ export const DEFAULT_SCROLLERS: ScrollerConfig[] = [
   { id: '3', type: 'random', label: 'Discover Something New', enabled: true, order: 2, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
   { id: '1', type: 'continue-reading', label: 'Continue Reading', enabled: true, order: 3, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
   { id: '5', type: 'continue-listening', label: 'Continue Listening', enabled: true, order: 4, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
-  { id: '7', type: 'completed', label: 'Completed', enabled: true, order: 5, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
+  { id: '7', type: 'completed', label: 'Completed in BookOrbit', enabled: true, order: 5, limit: DASHBOARD_SCROLLER_DEFAULT_LIMIT, rows: 1 },
   {
     id: '8',
     type: 'downloaded-audiobooks',
@@ -56,7 +56,7 @@ export const DEFAULT_SCROLLERS: ScrollerConfig[] = [
 export const SCROLLER_LABELS: Record<ScrollerType, string> = {
   'continue-reading': 'Continue Reading',
   'continue-listening': 'Continue Listening',
-  completed: 'Completed',
+  completed: 'Completed in BookOrbit',
   'downloaded-audiobooks': 'Downloaded Audiobooks',
   'want-to-read': 'Want to Read',
   'up-next-in-series': 'Up Next in Series',

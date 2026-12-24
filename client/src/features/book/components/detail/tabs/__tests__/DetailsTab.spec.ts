@@ -475,6 +475,8 @@ describe('DetailsTab cover surface', () => {
     expect(toggle!.attributes('aria-controls')).toBe('book-12-synopsis')
     expect(toggle!.attributes('aria-expanded')).toBe('false')
     expect(synopsis.attributes('id')).toBe('book-12-synopsis')
+    // Show more / Show less sits under the synopsis text, not beside the heading.
+    expect(synopsis.element.compareDocumentPosition(toggle!.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     await toggle!.trigger('click')
 
     expect(synopsis.classes()).not.toContain('synopsis-copy--clamped')

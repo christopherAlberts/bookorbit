@@ -123,6 +123,18 @@ describe('FromHardcoverShelf', () => {
     expect(libraryLink.props('to')).toEqual({ name: 'book-detail', params: { bookId: '55' } })
   })
 
+  it('aligns cover cards from the top so title length does not shift covers', async () => {
+    const wrapper = mount(FromHardcoverShelf, {
+      props: { title: en.dashboard.settings.shelfNames.fromHardcover },
+      global: { plugins: [i18n], stubs: { RouterLink: RouterLinkStub } },
+    })
+    await flushPromises()
+
+    const shelfRow = wrapper.get('.flex.w-max')
+    expect(shelfRow.classes()).toContain('items-start')
+    expect(shelfRow.classes()).not.toContain('items-end')
+  })
+
   it('updates sort mode from the header select', async () => {
     const wrapper = mount(FromHardcoverShelf, {
       props: { title: en.dashboard.settings.shelfNames.fromHardcover },

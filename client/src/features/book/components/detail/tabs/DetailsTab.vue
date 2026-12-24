@@ -2107,21 +2107,9 @@ watch(
 
       <section class="@container/review-summary rounded-xl border border-border bg-card px-4 py-3.5">
         <div>
-          <div class="flex items-baseline gap-3">
-            <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {{ t('book.detail.details.synopsis') }}
-            </p>
-            <button
-              v-if="book.description"
-              type="button"
-              class="ml-auto shrink-0 text-[11px] font-semibold text-primary transition-colors hover:underline"
-              :aria-controls="`book-${book.id}-synopsis`"
-              :aria-expanded="descriptionExpanded"
-              @click="toggleDescription"
-            >
-              {{ descriptionExpanded ? t('book.detail.details.showLess') : t('book.detail.details.showMore') }}
-            </button>
-          </div>
+          <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            {{ t('book.detail.details.synopsis') }}
+          </p>
           <div
             v-if="book.description"
             :id="`book-${book.id}-synopsis`"
@@ -2131,6 +2119,16 @@ watch(
             v-html="safeDescription"
           />
           <p v-else class="mt-2 text-sm italic text-muted-foreground">{{ t('book.detail.details.noDescription') }}</p>
+          <button
+            v-if="book.description"
+            type="button"
+            class="mt-1.5 text-[11px] font-semibold text-primary transition-colors hover:underline"
+            :aria-controls="`book-${book.id}-synopsis`"
+            :aria-expanded="descriptionExpanded"
+            @click="toggleDescription"
+          >
+            {{ descriptionExpanded ? t('book.detail.details.showLess') : t('book.detail.details.showMore') }}
+          </button>
         </div>
         <div
           class="mt-2.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 border-t border-border pt-2 @min-[24rem]/review-summary:grid-cols-[auto_minmax(0,1fr)_auto]"

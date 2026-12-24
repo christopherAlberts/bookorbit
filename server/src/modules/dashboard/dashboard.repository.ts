@@ -6,7 +6,7 @@ import { BOOK_FORMATS, isAudioFormat, type ContentFilterRules, type ReadStatus }
 import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
 import * as schema from '../../db/schema';
-import { audiobookProgress, bookFiles, bookMetadata, books, readingProgress, userBookStatus } from '../../db/schema';
+import { audiobookProgress, bookFiles, bookMetadata, books, readingAttempts, readingProgress, userBookStatus } from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { excludeAudioOnlyBooks } from '../../common/utils/audio-only-book-sql.utils';
 import { seriesIndexSortKey, seriesOrderRank, seriesVolumeSortKey } from '../../common/utils/series-index-sql.utils';
@@ -32,6 +32,33 @@ const POSTGRES_INTEGER_MAX = 2_147_483_647;
 
 function selectionClauses(options: ScrollerSelectionOptions): SQL[] {
   return options.excludeAudioOnly ? [excludeAudioOnlyBooks()] : [];
+}
+
+/**
+ * Shelf criterion for "Completed in BookOrbit": local `read` rows that were finished in this app.
+ *
+ * - `source = 'auto'`: progress-derived completion (ebook/audiobook finish threshold).
+ * - non-Hardcover completed attempt: includes BookOrbit/Kobo/KOReader finishes and an in-app
+ *   manual Mark as Read (`origin = 'manual'`).
+ *
+ * Hardcover import/pull sync writes `source = 'manual'` plus `origin = 'hardcover'` attempts only,
+ * so those rows stay off this shelf. The top Completed widget still counts every local `read` via
+ * `countCompletedBooksBreakdown` and adds unmatched Hardcover Read separately.
+ *
+ * Raw SQL keeps the exists subquery correlated (same pattern as random-shelf discovery filters)
+ * without a second `db.select()` that unit-test mocks would also capture.
+ */
+function completedInBookOrbitPredicate(): SQL {
+  const localCompletedAttempt = sql`exists (
+    select 1
+    from ${readingAttempts}
+    where ${readingAttempts.userId} = ${userBookStatus.userId}
+      and ${readingAttempts.bookId} = ${userBookStatus.bookId}
+      and ${readingAttempts.outcome} = 'completed'
+      and ${readingAttempts.deletedAt} is null
+      and ${readingAttempts.origin} <> 'hardcover'
+  )`;
+  return or(eq(userBookStatus.source, 'auto'), localCompletedAttempt)!;
 }
 
 @Injectable()
@@ -230,14 +257,33 @@ export class DashboardRepository {
     return audiobooks.unionAll(narrations).as('listening_activity');
   }
 
+  /**
+   * Count for the Completed in BookOrbit shelf badge. Same app-local completion filter as
+   * `findCompletedBookIds`. The top Completed widget uses `countCompletedBooksBreakdown` instead.
+   */
   async countCompletedBooks(accessibleLibraryIds: number[], userId: number, contentFilters?: ContentFilterRules): Promise<number> {
-    const breakdown = await this.countCompletedBooksBreakdown(accessibleLibraryIds, userId, contentFilters);
-    return breakdown.total;
+    if (accessibleLibraryIds.length === 0) return 0;
+    const cfClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
+    const rows = await this.db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(books)
+      .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .where(
+        and(
+          inArray(books.libraryId, accessibleLibraryIds),
+          eq(books.status, 'present'),
+          eq(userBookStatus.status, 'read'),
+          completedInBookOrbitPredicate(),
+          ...cfClauses,
+        ),
+      );
+    return rows[0]?.value ?? 0;
   }
 
   /**
-   * Local completed totals plus how many are audiobook-primary. Password-protected libraries must
-   * already be filtered out of `accessibleLibraryIds` by the caller.
+   * Local completed totals plus how many are audiobook-primary. Counts every local `read` row
+   * (including Hardcover-imported status) for the top Completed widget. Password-protected
+   * libraries must already be filtered out of `accessibleLibraryIds` by the caller.
    */
   async countCompletedBooksBreakdown(
     accessibleLibraryIds: number[],
@@ -263,8 +309,9 @@ export class DashboardRepository {
   }
 
   /**
-   * Books and audiobooks marked read for this user, most recently finished first.
-   * `finished_at` leads; books without one fall back to status `updated_at`.
+   * Books completed in BookOrbit (progress finish or non-Hardcover completed attempt), most
+   * recently finished first. `finished_at` leads; books without one fall back to status `updated_at`.
+   * Hardcover-imported `read` rows with no local completion are excluded.
    */
   async findCompletedBookIds(
     accessibleLibraryIds: number[],
@@ -280,7 +327,15 @@ export class DashboardRepository {
       .select({ id: books.id })
       .from(books)
       .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
-      .where(and(inArray(books.libraryId, accessibleLibraryIds), eq(books.status, 'present'), eq(userBookStatus.status, 'read'), ...cfClauses))
+      .where(
+        and(
+          inArray(books.libraryId, accessibleLibraryIds),
+          eq(books.status, 'present'),
+          eq(userBookStatus.status, 'read'),
+          completedInBookOrbitPredicate(),
+          ...cfClauses,
+        ),
+      )
       .orderBy(desc(userBookStatus.finishedAt), desc(userBookStatus.updatedAt), desc(books.id))
       .limit(limit);
 

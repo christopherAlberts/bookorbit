@@ -13610,7 +13610,7 @@
       "empty": {
         "continueReading": "No books in progress yet. Start reading one to see it here.",
         "continueListening": "No audiobooks in progress yet. Start listening to one to see it here.",
-        "completed": "No completed books yet. Finish a book or audiobook to see it here.",
+        "completed": "No books completed in BookOrbit yet. Finish a book or audiobook here to see it on this shelf.",
         "downloadedAudiobooks": "No audiobooks saved offline on this device yet.",
         "wantToRead": "No books marked want to read yet.",
         "upNextInSeries": "No next-in-series picks yet. Finish a volume to surface the next one.",
@@ -13685,7 +13685,7 @@
         "recentlyAdded": "Recently Added",
         "continueReading": "Continue Reading",
         "continueListening": "Continue Listening",
-        "completed": "Completed",
+        "completed": "Completed in BookOrbit",
         "downloadedAudiobooks": "Downloaded Audiobooks",
         "wantToRead": "Want to Read",
         "upNextInSeries": "Up Next in Series",
@@ -13847,11 +13847,11 @@
       "completed": {
         "title": "Completed",
         "label": "{count, plural, one {book finished} other {books finished}}",
-        "hint": "Tap to jump to your Completed shelf",
+        "hint": "Tap to jump to your Completed in BookOrbit shelf",
         "localCount": "{count, plural, one {# local} other {# local}}",
         "localListened": "{count, plural, one {# listened} other {# listened}}",
         "hardcoverOnly": "{count, plural, one {# Hardcover only} other {# Hardcover only}}",
-        "scrollAria": "{count, plural, one {# completed book. Jump to Completed shelf} other {# completed books. Jump to Completed shelf}}"
+        "scrollAria": "{count, plural, one {# completed book. Jump to Completed in BookOrbit shelf} other {# completed books. Jump to Completed in BookOrbit shelf}}"
       },
       "downloadedAudiobooks": {
         "title": "Downloaded Audiobooks",
