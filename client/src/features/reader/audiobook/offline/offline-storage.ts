@@ -11,6 +11,7 @@ import { api, getValidToken, NetworkError } from '@/lib/api'
 import { createUuid } from '@/lib/uuid'
 import { audiobookAssetCacheKey, audiobookCoverCacheKey, OFFLINE_AUDIOBOOK_CACHE_NAME } from './byte-range'
 import { deleteOfflineBook, getOfflineBook, listOfflineBooks, listReadyOfflineBooks, putOfflineBook } from './offline-db'
+import { kickOffPersistentStorageRequest } from './offline-persist-storage'
 import { acquireOfflineSaveWakeLock, releaseOfflineSaveWakeLock } from './offline-wake-lock'
 
 export class OfflineStorageError extends Error {
@@ -100,15 +101,6 @@ export function classifyOfflineDownloadError(error: unknown): { code: OfflineSto
   return {
     code: 'unknown',
     message: message || i18n.global.t('book.offline.saveFailed'),
-  }
-}
-
-async function requestPersistentStorage(): Promise<boolean> {
-  try {
-    if (typeof navigator === 'undefined' || !navigator.storage?.persist) return false
-    return await navigator.storage.persist()
-  } catch {
-    return false
   }
 }
 
@@ -448,7 +440,8 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
     throw new OfflineStorageError('unknown', 'A download is already in progress for this audiobook')
   }
 
-  await requestPersistentStorage()
+  // Best-effort: do not await. A slow permission prompt or denial must not delay the download.
+  kickOffPersistentStorageRequest()
   await acquireOfflineSaveWakeLock()
 
   const bytesTotal = manifest.assets.reduce((sum, asset) => sum + (asset.sizeBytes ?? 0), 0)

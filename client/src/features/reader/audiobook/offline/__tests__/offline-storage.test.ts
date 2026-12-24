@@ -155,6 +155,7 @@ describe('offline-storage', () => {
     })
     vi.stubGlobal('navigator', {
       storage: {
+        persisted: vi.fn<() => Promise<boolean>>(async () => false),
         persist: vi.fn<() => Promise<boolean>>(async () => true),
       },
     })
@@ -194,6 +195,59 @@ describe('offline-storage', () => {
     expect(getValidTokenMock).toHaveBeenCalled()
     const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0]
     expect(lastPut).toMatchObject({ bookId: 42, userId: 7, status: 'ready', passwordProtected: false })
+  })
+
+  it('kicks off persistent storage early and still completes when persist rejects or stays pending', async () => {
+    const persist = vi.fn<() => Promise<boolean>>()
+    // Never resolves: a hanging permission prompt must not block the download.
+    persist.mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    const persisted = vi.fn<() => Promise<boolean>>().mockResolvedValue(false)
+    vi.stubGlobal('navigator', { storage: { persisted, persist } })
+
+    apiMock.mockImplementation(async (url: string) => {
+      if (String(url).includes('/content')) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '4' },
+        })
+      }
+      if (String(url).includes('/cover')) {
+        return new Response(new Uint8Array([9]), { status: 200, headers: { 'Content-Type': 'image/jpeg' } })
+      }
+      return new Response(null, { status: 404 })
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+
+    const { saveAudiobookOffline } = await import('../offline-storage')
+    const pendingRecord = await saveAudiobookOffline({
+      userId: 7,
+      detail: detail(101),
+      manifest: manifest(101),
+      passwordProtected: false,
+    })
+    expect(pendingRecord.status).toBe('ready')
+    expect(persisted).toHaveBeenCalled()
+    expect(persist).toHaveBeenCalledTimes(1)
+
+    // Rejection / denial must also be swallowed and never abort the save.
+    vi.resetModules()
+    persist.mockReset().mockRejectedValue(new Error('NotAllowedError'))
+    persisted.mockReset().mockResolvedValue(false)
+    vi.stubGlobal('navigator', { storage: { persisted, persist } })
+    vi.stubGlobal('caches', {
+      open: vi.fn<() => Promise<typeof cacheStore>>(async () => cacheStore),
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+
+    const { saveAudiobookOffline: saveAgain } = await import('../offline-storage')
+    const rejectedRecord = await saveAgain({
+      userId: 7,
+      detail: detail(102),
+      manifest: manifest(102),
+      passwordProtected: false,
+    })
+    expect(rejectedRecord.status).toBe('ready')
+    expect(persist).toHaveBeenCalledTimes(1)
   })
 
   it('marks a partial download as cancelled when cancelOfflineDownload runs and clears cached blobs', async () => {
