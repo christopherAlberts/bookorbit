@@ -2119,16 +2119,17 @@ watch(
             v-html="safeDescription"
           />
           <p v-else class="mt-2 text-sm italic text-muted-foreground">{{ t('book.detail.details.noDescription') }}</p>
-          <button
-            v-if="book.description"
-            type="button"
-            class="mt-1.5 text-[11px] font-semibold text-primary transition-colors hover:underline"
-            :aria-controls="`book-${book.id}-synopsis`"
-            :aria-expanded="descriptionExpanded"
-            @click="toggleDescription"
-          >
-            {{ descriptionExpanded ? t('book.detail.details.showLess') : t('book.detail.details.showMore') }}
-          </button>
+          <div v-if="book.description" class="mt-1.5 flex justify-end" data-test="synopsis-expand-row">
+            <button
+              type="button"
+              class="text-[11px] font-semibold text-primary transition-colors hover:underline"
+              :aria-controls="`book-${book.id}-synopsis`"
+              :aria-expanded="descriptionExpanded"
+              @click="toggleDescription"
+            >
+              {{ descriptionExpanded ? t('book.detail.details.showLess') : t('book.detail.details.showMore') }}
+            </button>
+          </div>
         </div>
         <div
           class="mt-2.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 border-t border-border pt-2 @min-[24rem]/review-summary:grid-cols-[auto_minmax(0,1fr)_auto]"

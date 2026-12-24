@@ -707,13 +707,15 @@ defineOptions({ name: 'SeriesDetailView' })
                         :class="leadDescriptionExpanded ? '' : 'line-clamp-3'"
                         v-html="safeLeadDescription"
                       />
-                      <button
-                        type="button"
-                        class="mt-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                        @click="toggleLeadDescriptionExpanded"
-                      >
-                        {{ leadDescriptionExpanded ? t('series.detail.showLess') : t('series.detail.showMore') }}
-                      </button>
+                      <div class="mt-2 flex justify-end">
+                        <button
+                          type="button"
+                          class="text-xs text-muted-foreground transition-colors hover:text-foreground"
+                          @click="toggleLeadDescriptionExpanded"
+                        >
+                          {{ leadDescriptionExpanded ? t('series.detail.showLess') : t('series.detail.showMore') }}
+                        </button>
+                      </div>
                     </div>
                     <p v-else class="text-sm italic text-muted-foreground">{{ t('series.detail.noDescription') }}</p>
                   </div>
