@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, useAttrs } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { BookMarked, ChevronLeft, ChevronRight, ExternalLink, Loader2, RefreshCw, Star } from '@lucide/vue'
 import type { HardcoverUnmatchedBook, HardcoverUnmatchedShelfStatus } from '@bookorbit/types'
 
 import { type FromHardcoverFilter, useFromHardcoverShelf } from '../composables/useFromHardcoverShelf'
+import { FROM_HARDCOVER_SORT_OPTIONS, type FromHardcoverSort, isFromHardcoverSort } from '../lib/from-hardcover-sort'
 
 defineOptions({
   inheritAttrs: false,
@@ -19,7 +20,7 @@ const attrs = useAttrs()
 const { t } = useI18n()
 const router = useRouter()
 
-const { data, books, loading, refreshing, filter, offline, visibleFilters, setFilter, refresh } = useFromHardcoverShelf()
+const { data, books, loading, refreshing, filter, sort, offline, visibleFilters, setFilter, setSort, refresh } = useFromHardcoverShelf()
 
 const scrollEl = ref<HTMLElement | null>(null)
 const showConnect = computed(() => data.value.state === 'unconfigured' || data.value.state === 'disabled')
@@ -47,6 +48,13 @@ function handleFilterClick(event: Event) {
   setFilter(next)
 }
 
+function handleSortChange(event: Event) {
+  const target = event.currentTarget as HTMLSelectElement | null
+  const next = target?.value
+  if (!isFromHardcoverSort(next)) return
+  setSort(next)
+}
+
 function handleConnect() {
   void router.push({ name: 'settings-hardcover' })
 }
@@ -72,6 +80,17 @@ function filterLabel(id: FromHardcoverFilter): string {
   return t('dashboard.fromHardcover.filters.abandoned')
 }
 
+function sortLabel(id: FromHardcoverSort): string {
+  if (id === 'latest') return t('dashboard.fromHardcover.sort.latest')
+  if (id === 'date_read') return t('dashboard.fromHardcover.sort.dateRead')
+  if (id === 'date_added') return t('dashboard.fromHardcover.sort.dateAdded')
+  return t('dashboard.fromHardcover.sort.recentlyUpdated')
+}
+
+function bookLocalRoute(bookId: number) {
+  return { name: 'book-detail' as const, params: { bookId: String(bookId) } }
+}
+
 function coverAnimationDelay(index: number): string {
   return `${index * 35}ms`
 }
@@ -80,7 +99,7 @@ function emptyMessage(): string {
   if (data.value.state === 'unconfigured') return t('dashboard.fromHardcover.empty.unconfigured')
   if (data.value.state === 'disabled') return t('dashboard.fromHardcover.empty.disabled')
   if (data.value.state === 'error' || offline.value) return data.value.error || t('dashboard.fromHardcover.empty.error')
-  if (data.value.state === 'empty') return t('dashboard.fromHardcover.empty.allMatched')
+  if (data.value.state === 'empty') return t('dashboard.fromHardcover.empty.noBooks')
   return t('dashboard.fromHardcover.empty.filtered')
 }
 </script>
@@ -104,7 +123,20 @@ function emptyMessage(): string {
           {{ data.counts.all }}
         </span>
       </div>
-      <div class="flex shrink-0 items-center gap-0.5">
+      <div class="flex shrink-0 items-center gap-1.5">
+        <label class="sr-only" for="from-hardcover-sort">{{ t('dashboard.fromHardcover.sort.label') }}</label>
+        <select
+          id="from-hardcover-sort"
+          class="h-7 max-w-[9.5rem] appearance-none rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+          :value="sort"
+          :disabled="loading || showConnect"
+          :aria-label="t('dashboard.fromHardcover.sort.label')"
+          @change="handleSortChange"
+        >
+          <option v-for="option in FROM_HARDCOVER_SORT_OPTIONS" :key="option" :value="option">
+            {{ sortLabel(option) }}
+          </option>
+        </select>
         <button
           type="button"
           class="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
@@ -190,47 +222,68 @@ function emptyMessage(): string {
 
     <div v-else ref="scrollEl" class="overflow-x-auto px-5 pb-5 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <div class="flex w-max items-end gap-5">
-        <a
+        <article
           v-for="(book, index) in books"
           :key="book.hardcoverUserBookId"
-          :href="book.url"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="group/card w-[120px] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          :aria-label="t('dashboard.fromHardcover.openOnHardcover', { title: bookTitle(book) })"
+          class="group/card w-[120px] shrink-0"
           style="animation: dashboardFadeUp 0.35s ease both"
           :style="{ animationDelay: coverAnimationDelay(index) }"
         >
           <div
             class="relative overflow-hidden rounded-lg border border-border bg-muted/40 shadow-sm transition-transform duration-200 group-hover/card:-translate-y-0.5"
           >
-            <img
-              v-if="book.coverUrl"
-              :src="book.coverUrl"
-              :alt="t('dashboard.common.bookCover')"
-              class="aspect-[2/3] w-full object-cover"
-              loading="lazy"
-              referrerpolicy="no-referrer"
-            />
-            <div v-else class="flex aspect-[2/3] w-full items-center justify-center bg-muted px-2 text-center text-[11px] text-muted-foreground">
-              {{ t('dashboard.fromHardcover.noCover') }}
-            </div>
+            <a
+              :href="book.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :aria-label="t('dashboard.fromHardcover.openOnHardcover', { title: bookTitle(book) })"
+            >
+              <img
+                v-if="book.coverUrl"
+                :src="book.coverUrl"
+                :alt="t('dashboard.common.bookCover')"
+                class="aspect-[2/3] w-full object-cover"
+                loading="lazy"
+                referrerpolicy="no-referrer"
+              />
+              <div v-else class="flex aspect-[2/3] w-full items-center justify-center bg-muted px-2 text-center text-[11px] text-muted-foreground">
+                {{ t('dashboard.fromHardcover.noCover') }}
+              </div>
+            </a>
             <span
-              class="absolute start-1.5 top-1.5 max-w-[calc(100%-0.75rem)] truncate rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground backdrop-blur-sm"
+              class="pointer-events-none absolute start-1.5 top-1.5 max-w-[calc(100%-0.75rem)] truncate rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground backdrop-blur-sm"
             >
               {{ statusLabel(book.status) }}
             </span>
+            <RouterLink
+              v-if="book.matchedBookId != null"
+              :to="bookLocalRoute(book.matchedBookId)"
+              class="absolute bottom-1.5 start-1.5 max-w-[calc(100%-0.75rem)] truncate rounded-md border border-primary/40 bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground backdrop-blur-sm hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :title="t('dashboard.fromHardcover.inLibrary')"
+              :aria-label="t('dashboard.fromHardcover.openInLibrary', { title: bookTitle(book) })"
+            >
+              {{ t('dashboard.fromHardcover.inLibrary') }}
+            </RouterLink>
             <span
               v-if="book.rating != null"
-              class="absolute bottom-1.5 end-1.5 inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground backdrop-blur-sm"
+              class="pointer-events-none absolute bottom-1.5 end-1.5 inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground backdrop-blur-sm"
             >
               <Star :size="10" class="fill-current" aria-hidden="true" />
               {{ book.rating }}
             </span>
           </div>
-          <p class="mt-2 line-clamp-2 text-[12px] font-semibold leading-snug text-foreground">{{ bookTitle(book) }}</p>
-          <p v-if="authorsLabel(book)" class="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">{{ authorsLabel(book) }}</p>
-        </a>
+          <a
+            :href="book.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="mt-2 block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-label="t('dashboard.fromHardcover.openOnHardcover', { title: bookTitle(book) })"
+          >
+            <p class="line-clamp-2 text-[12px] font-semibold leading-snug text-foreground">{{ bookTitle(book) }}</p>
+            <p v-if="authorsLabel(book)" class="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">{{ authorsLabel(book) }}</p>
+          </a>
+        </article>
       </div>
     </div>
   </section>
