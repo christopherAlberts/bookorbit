@@ -7,8 +7,11 @@ import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
 import * as schema from '../../db/schema';
 import {
+  authors,
   audiobookProgress,
+  bookAuthors,
   bookFiles,
+  bookLinks,
   bookMetadata,
   books,
   hardcoverBookState,
@@ -21,6 +24,8 @@ import { buildContentFilterClauses } from '../../common/utils/content-filter-sql
 import { excludeAudioOnlyBooks } from '../../common/utils/audio-only-book-sql.utils';
 import { seriesIndexSortKey, seriesOrderRank, seriesVolumeSortKey } from '../../common/utils/series-index-sql.utils';
 import { seriesUnitRank } from '../../common/utils/series-unit.utils';
+import { parseHardcoverUserBookExternalId } from '../hardcover/hardcover-user-book-external-id';
+import { countLocalCompletedWorks, type CompletedCountHardcoverAttempt, type CompletedCountLocalBook } from './completed-works';
 
 type Db = NodePgDatabase<typeof schema>;
 type UpNextInSeriesRow = { id: number };
@@ -58,8 +63,8 @@ function selectionClauses(options: ScrollerSelectionOptions): SQL[] {
  * libraries show app finishes only, without a DB backfill. Future imports seed `origin =
  * 'hardcover'` before `updateManual` so they never match the manual branch.
  *
- * The top Completed widget still uses `countCompletedBooksBreakdown` (every local `read`) plus
- * unmatched Hardcover Read.
+ * The top Completed widget uses `countCompletedBooksBreakdown` (distinct local works) plus
+ * unmatched Hardcover Read works.
  */
 function completedInBookOrbitPredicate(): SQL {
   const appOrDeviceAttempt = sql`exists (
@@ -325,31 +330,211 @@ export class DashboardRepository {
   }
 
   /**
-   * Local completed totals plus how many are audiobook-primary. Counts every local `read` row
-   * (including Hardcover-imported status) for the top Completed widget. Password-protected
-   * libraries must already be filtered out of `accessibleLibraryIds` by the caller.
+   * Distinct local completed works for the top Completed widget. Groups linked editions,
+   * shared Hardcover identity, and conservative same-title copies so ebook/audiobook pairs
+   * and duplicate editions count once. Password-protected libraries must already be filtered
+   * out of `accessibleLibraryIds` by the caller.
+   *
+   * Mixed works count as listened when only the audiobook copy has genuine local completion
+   * evidence; otherwise they count as read. Pass `hardcoverTitlesByBookId` so rejected
+   * title_author import ghosts are not counted as extra local works.
    */
   async countCompletedBooksBreakdown(
     accessibleLibraryIds: number[],
     userId: number,
     contentFilters?: ContentFilterRules,
-  ): Promise<{ total: number; listenedCount: number }> {
-    if (accessibleLibraryIds.length === 0) return { total: 0, listenedCount: 0 };
-    const cfClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
-    const rows = await this.db
-      .select({
-        total: sql<number>`count(*)::int`,
-        listenedCount: sql<number>`count(*) filter (where ${inArray(bookFiles.format, AUDIO_FORMATS)})::int`,
-      })
-      .from(books)
-      .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
-      .leftJoin(bookFiles, eq(bookFiles.id, books.primaryFileId))
-      .where(and(inArray(books.libraryId, accessibleLibraryIds), eq(books.status, 'present'), eq(userBookStatus.status, 'read'), ...cfClauses));
+    options: { hardcoverTitlesByBookId?: ReadonlyMap<number, string | null> } = {},
+  ): Promise<{ total: number; listenedCount: number; completedWorkBookIds: number[] }> {
+    if (accessibleLibraryIds.length === 0) return { total: 0, listenedCount: 0, completedWorkBookIds: [] };
+
+    const seedIds = await this.findCompletedCountSeedBookIds(accessibleLibraryIds, userId, contentFilters);
+    if (seedIds.length === 0) return { total: 0, listenedCount: 0, completedWorkBookIds: [] };
+
+    const attempts = await this.findCompletedCountHardcoverAttempts(userId, accessibleLibraryIds);
+    const attemptBookIds = attempts.map((attempt) => attempt.bookId);
+    const expandedIds = await this.expandCompletedCountBookIds([...seedIds, ...attemptBookIds]);
+    const localBooks = await this.findCompletedCountLocalBooks(expandedIds, userId);
+    const states = await this.findCompletedCountHardcoverStates(userId, expandedIds);
+    const breakdown = countLocalCompletedWorks(localBooks, states, attempts, {
+      hardcoverTitlesByBookId: options.hardcoverTitlesByBookId,
+    });
 
     return {
-      total: rows[0]?.total ?? 0,
-      listenedCount: rows[0]?.listenedCount ?? 0,
+      total: breakdown.total,
+      listenedCount: breakdown.listenedCount,
+      completedWorkBookIds: [...breakdown.completedWorkBookIds],
     };
+  }
+
+  private async findCompletedCountSeedBookIds(
+    accessibleLibraryIds: number[],
+    userId: number,
+    contentFilters?: ContentFilterRules,
+  ): Promise<number[]> {
+    const cfClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
+    const rows = await this.db
+      .select({ id: books.id })
+      .from(books)
+      .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .where(and(inArray(books.libraryId, accessibleLibraryIds), eq(books.status, 'present'), eq(userBookStatus.status, 'read'), ...cfClauses));
+    return rows.map((row) => row.id);
+  }
+
+  private async expandCompletedCountBookIds(seedBookIds: number[]): Promise<number[]> {
+    const uniqueSeeds = [...new Set(seedBookIds)];
+    if (uniqueSeeds.length === 0) return [];
+
+    const linkRows = await this.db.select({ groupId: bookLinks.groupId }).from(bookLinks).where(inArray(bookLinks.bookId, uniqueSeeds));
+    const groupIds = [...new Set(linkRows.map((row) => row.groupId))];
+    if (groupIds.length === 0) return uniqueSeeds;
+
+    const memberRows = await this.db.select({ bookId: bookLinks.bookId }).from(bookLinks).where(inArray(bookLinks.groupId, groupIds));
+    return [...new Set([...uniqueSeeds, ...memberRows.map((row) => row.bookId)])];
+  }
+
+  private async findCompletedCountLocalBooks(bookIds: number[], userId: number): Promise<CompletedCountLocalBook[]> {
+    if (bookIds.length === 0) return [];
+
+    const hasReadingSessions = sql<boolean>`exists (
+      select 1 from ${readingSessions}
+      where ${readingSessions.userId} = ${userId}
+        and ${readingSessions.bookId} = ${books.id}
+    )`;
+
+    const hasAppOrDeviceCompletedAttempt = sql<boolean>`exists (
+      select 1 from ${readingAttempts}
+      where ${readingAttempts.userId} = ${userId}
+        and ${readingAttempts.bookId} = ${books.id}
+        and ${readingAttempts.outcome} = 'completed'
+        and ${readingAttempts.deletedAt} is null
+        and ${readingAttempts.origin} in ('bookorbit', 'kobo', 'koreader', 'migration')
+    )`;
+
+    const hasGenuineManualCompletion = sql<boolean>`(
+      exists (
+        select 1 from ${readingAttempts}
+        where ${readingAttempts.userId} = ${userId}
+          and ${readingAttempts.bookId} = ${books.id}
+          and ${readingAttempts.outcome} = 'completed'
+          and ${readingAttempts.deletedAt} is null
+          and ${readingAttempts.origin} = 'manual'
+      )
+      and not (
+        ${userBookStatus.finishedAt} is null
+        and exists (
+          select 1 from ${hardcoverBookState}
+          where ${hardcoverBookState.userId} = ${userId}
+            and ${hardcoverBookState.bookId} = ${books.id}
+            and ${hardcoverBookState.lastSyncedStatus} = 'read'
+        )
+        and not exists (
+          select 1 from ${readingSessions}
+          where ${readingSessions.userId} = ${userId}
+            and ${readingSessions.bookId} = ${books.id}
+        )
+      )
+    )`;
+
+    const rows = await this.db
+      .select({
+        bookId: books.id,
+        title: bookMetadata.title,
+        primaryFileFormat: bookFiles.format,
+        status: userBookStatus.status,
+        source: userBookStatus.source,
+        linkGroupId: bookLinks.groupId,
+        hardcoverMetadataId: bookMetadata.hardcoverId,
+        isbn13: bookMetadata.isbn13,
+        isbn10: bookMetadata.isbn10,
+        authorsCsv: sql<string>`coalesce(string_agg(${authors.name}, '||' order by ${bookAuthors.displayOrder}, ${bookAuthors.authorId}), '')`,
+        hasReadingSessions,
+        hasAppOrDeviceCompletedAttempt,
+        hasGenuineManualCompletion,
+      })
+      .from(books)
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .leftJoin(bookAuthors, eq(bookAuthors.bookId, books.id))
+      .leftJoin(authors, eq(authors.id, bookAuthors.authorId))
+      .leftJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .leftJoin(bookFiles, eq(bookFiles.id, books.primaryFileId))
+      .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
+      .where(and(inArray(books.id, bookIds), eq(books.status, 'present')))
+      .groupBy(
+        books.id,
+        bookMetadata.title,
+        bookFiles.format,
+        userBookStatus.status,
+        userBookStatus.source,
+        userBookStatus.finishedAt,
+        bookLinks.groupId,
+        bookMetadata.hardcoverId,
+        bookMetadata.isbn13,
+        bookMetadata.isbn10,
+      );
+
+    return rows.map((row) => ({
+      bookId: row.bookId,
+      title: row.title,
+      authors: row.authorsCsv ? row.authorsCsv.split('||').filter((author) => author.length > 0) : [],
+      primaryFileFormat: row.primaryFileFormat,
+      status: row.status,
+      linkGroupId: row.linkGroupId,
+      hardcoverMetadataId: row.hardcoverMetadataId,
+      isbn13: row.isbn13,
+      isbn10: row.isbn10,
+      hasGenuineLocalCompletion:
+        row.source === 'auto' ||
+        Boolean(row.hasReadingSessions) ||
+        Boolean(row.hasAppOrDeviceCompletedAttempt) ||
+        Boolean(row.hasGenuineManualCompletion),
+    }));
+  }
+
+  private async findCompletedCountHardcoverStates(userId: number, bookIds: number[]) {
+    if (bookIds.length === 0) return [];
+    const rows = await this.db
+      .select({
+        bookId: hardcoverBookState.bookId,
+        hardcoverBookId: hardcoverBookState.hardcoverBookId,
+        matchMethod: hardcoverBookState.matchMethod,
+        matchError: hardcoverBookState.matchError,
+        lastSyncedStatus: hardcoverBookState.lastSyncedStatus,
+      })
+      .from(hardcoverBookState)
+      .where(and(eq(hardcoverBookState.userId, userId), inArray(hardcoverBookState.bookId, bookIds)));
+    return rows;
+  }
+
+  private async findCompletedCountHardcoverAttempts(userId: number, accessibleLibraryIds: number[]): Promise<CompletedCountHardcoverAttempt[]> {
+    if (accessibleLibraryIds.length === 0) return [];
+    const rows = await this.db
+      .select({
+        bookId: readingAttempts.bookId,
+        externalId: readingAttempts.externalId,
+      })
+      .from(readingAttempts)
+      .innerJoin(books, eq(books.id, readingAttempts.bookId))
+      .where(
+        and(
+          eq(readingAttempts.userId, userId),
+          eq(readingAttempts.origin, 'hardcover'),
+          eq(readingAttempts.externalProvider, 'hardcover'),
+          eq(readingAttempts.outcome, 'completed'),
+          isNull(readingAttempts.deletedAt),
+          isNotNull(readingAttempts.bookId),
+          inArray(books.libraryId, accessibleLibraryIds),
+          eq(books.status, 'present'),
+        ),
+      );
+
+    const attempts: CompletedCountHardcoverAttempt[] = [];
+    for (const row of rows) {
+      if (row.bookId == null || !row.externalId) continue;
+      const parsed = parseHardcoverUserBookExternalId(row.externalId);
+      if (!parsed) continue;
+      attempts.push({ bookId: row.bookId, hardcoverUserBookId: parsed.hardcoverUserBookId });
+    }
+    return attempts;
   }
 
   /**

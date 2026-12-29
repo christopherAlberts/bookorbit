@@ -140,12 +140,13 @@ export class DashboardService {
   }
 
   /**
-   * Deduplicated Completed summary for the dashboard header widget. Local scope counts every local
-   * `read` row in accessible non-private libraries (including Hardcover-imported status), then adds
-   * unmatched Hardcover Read. This is intentionally broader than the Completed in BookOrbit shelf,
-   * which excludes Hardcover status-pull ghosts and only lists app-finished books. Hardcover-only
-   * Read books reuse `unmatchedCounts` from the From Hardcover shelf cache so locked
-   * private-library matches stay private and are never double-counted.
+   * Deduplicated Completed summary for the dashboard header widget. Local scope counts distinct
+   * works (book_links, shared Hardcover identity, conservative title/author) marked read in
+   * accessible non-private libraries, then adds Hardcover Read works not already covered by those
+   * local works. Intentionally broader than the Completed in BookOrbit shelf, which excludes
+   * Hardcover status-pull ghosts. Hardcover-only reads reuse `unmatchedCounts` from the From
+   * Hardcover shelf cache so locked private-library matches stay private and unread-only local
+   * matches still count once on the Hardcover side.
    */
   async getCompletedCount(user: RequestUser): Promise<DashboardCompletedCountResponse> {
     const startedAt = Date.now();
@@ -153,12 +154,15 @@ export class DashboardService {
 
     const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
     const contentFilters = user.isSuperuser ? undefined : user.contentFilters;
+    // Resolve Hardcover first so local counting can drop rejected title_author import ghosts.
+    const hardcover = await this.resolveHardcoverCompletedContribution(user);
     const local =
       accessibleLibraryIds.length === 0
-        ? { total: 0, listenedCount: 0 }
-        : await this.dashboardRepo.countCompletedBooksBreakdown(accessibleLibraryIds, user.id, contentFilters);
+        ? { total: 0, listenedCount: 0, completedWorkBookIds: [] }
+        : await this.dashboardRepo.countCompletedBooksBreakdown(accessibleLibraryIds, user.id, contentFilters, {
+            hardcoverTitlesByBookId: hardcover.titlesByBookId,
+          });
 
-    const hardcover = await this.resolveHardcoverCompletedContribution(user);
     const summary = buildCompletedCountSummary(local, hardcover);
 
     this.logger.debug(
@@ -169,22 +173,22 @@ export class DashboardService {
 
   private async resolveHardcoverCompletedContribution(user: RequestUser) {
     try {
-      // Reuses the From Hardcover shelf cache. Full `counts` include matched titles for the shelf UI;
-      // Completed dedup must use `unmatchedCounts` so locked private-library matches stay silent
-      // (never leaked as In Library) and are never double-counted as Hardcover-only.
+      // Reuses the From Hardcover shelf cache. `unmatchedCounts.read` already excludes completed
+      // local works and private-library matches while keeping unread-only local matches.
       const unmatched = await this.hardcoverUnmatchedService.getUnmatchedBooks(user);
       const state = hardcoverStateFromUnmatched(unmatched.state);
+      const titlesByBookId = new Map(unmatched.books.map((book) => [book.hardcoverBookId, book.title]));
       if (state === 'unconfigured' || state === 'disabled' || state === 'error') {
-        return { state, onlyCount: 0 };
+        return { state, onlyCount: 0, titlesByBookId };
       }
-      return { state, onlyCount: unmatched.unmatchedCounts.read };
+      return { state, onlyCount: unmatched.unmatchedCounts.read, titlesByBookId };
     } catch (err) {
       const errorClass = err instanceof Error ? err.constructor.name : 'Error';
       const error = sanitizeLogValue(err instanceof Error ? err.message : String(err));
       this.logger.warn(
         `[dashboard.completed_count] [fail] userId=${user.id} errorClass=${errorClass} error="${error}" - Hardcover completed contribution failed; using local count`,
       );
-      return { state: 'error' as const, onlyCount: 0 };
+      return { state: 'error' as const, onlyCount: 0, titlesByBookId: new Map<number, string | null>() };
     }
   }
 

@@ -125,25 +125,22 @@ describe('DashboardRepository', () => {
     expect(readingAttempts).toBeTruthy();
   });
 
-  it('splits all local read rows into audiobook-primary listened vs other reads for the top Completed tile', async () => {
-    const countChain = makeLimitChain([{ total: 21, listenedCount: 2 }]);
-    countChain.where.mockResolvedValue([{ total: 21, listenedCount: 2 }]);
-    const db = { select: vi.fn().mockReturnValue(countChain) };
-    const repo = new DashboardRepository(db as never);
-
-    await expect(repo.countCompletedBooksBreakdown([2, 3], 11)).resolves.toEqual({ total: 21, listenedCount: 2 });
-    expect(countChain.leftJoin.mock.calls[0]?.[0]).toBe(bookFiles);
-    // Top tile keeps every local read, including Hardcover-imported status rows.
-    expect(collectValues(countChain.where.mock.calls[0]?.[0])).toEqual(expect.arrayContaining([2, 3, 'present', 'read']));
-    expect(collectValues(countChain.where.mock.calls[0]?.[0])).not.toEqual(expect.arrayContaining(['auto', 'hardcover']));
-  });
-
   it('returns a zero completed breakdown without querying when no libraries are accessible', async () => {
     const db = { select: vi.fn() };
     const repo = new DashboardRepository(db as never);
 
-    await expect(repo.countCompletedBooksBreakdown([], 11)).resolves.toEqual({ total: 0, listenedCount: 0 });
+    await expect(repo.countCompletedBooksBreakdown([], 11)).resolves.toEqual({ total: 0, listenedCount: 0, completedWorkBookIds: [] });
     expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('returns a zero completed breakdown when no local read rows exist', async () => {
+    const seedChain = makeLimitChain([]);
+    seedChain.where.mockResolvedValue([]);
+    const db = { select: vi.fn().mockReturnValue(seedChain) };
+    const repo = new DashboardRepository(db as never);
+
+    await expect(repo.countCompletedBooksBreakdown([2, 3], 11)).resolves.toEqual({ total: 0, listenedCount: 0, completedWorkBookIds: [] });
+    expect(collectValues(seedChain.where.mock.calls[0]?.[0])).toEqual(expect.arrayContaining([2, 3, 'present', 'read']));
   });
 
   it('maps recently added rows to id list', async () => {

@@ -339,6 +339,7 @@ describe('HardcoverRepository', () => {
         startedAt: null,
         finishedAt: null,
         progress: 12,
+        linkGroupId: 9,
       },
       {
         bookId: 43,
@@ -353,6 +354,7 @@ describe('HardcoverRepository', () => {
         startedAt: null,
         finishedAt: null,
         progress: null,
+        linkGroupId: null,
       },
     ];
     const mainChain: Record<string, unknown> = {};
@@ -380,6 +382,7 @@ describe('HardcoverRepository', () => {
         startedAt: null,
         finishedAt: null,
         progress: 12,
+        linkGroupId: 9,
       },
       {
         bookId: 43,
@@ -394,6 +397,7 @@ describe('HardcoverRepository', () => {
         startedAt: null,
         finishedAt: null,
         progress: null,
+        linkGroupId: null,
       },
     ]);
     expect(progressChain.as).toHaveBeenCalledWith('import_max_progress_sq');
