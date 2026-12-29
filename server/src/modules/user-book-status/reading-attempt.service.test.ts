@@ -573,7 +573,7 @@ describe('ReadingAttemptService', () => {
       startedOn: '2024-01-02',
       endedOn: null,
       outcome: 'completed',
-      origin: 'elsewhere',
+      origin: 'hardcover',
       externalProvider: 'hardcover',
       externalId: 'user-book:1000',
     });
@@ -669,7 +669,7 @@ describe('ReadingAttemptService', () => {
       expect(inApp).toMatchObject({ status: 'read', elsewhere: false });
     });
 
-    it('imports Hardcover completed reads as elsewhere', async () => {
+    it('imports Hardcover completed reads as hardcover origin (elsewhere at read time)', async () => {
       await service.importExternalRead(1, 10, {
         provider: 'hardcover',
         externalId: '501',
@@ -680,12 +680,48 @@ describe('ReadingAttemptService', () => {
 
       expect(fake.rows).toHaveLength(1);
       expect(fake.rows[0]).toMatchObject({
-        origin: 'elsewhere',
+        origin: 'hardcover',
         outcome: 'completed',
         endedOn: null,
         externalProvider: 'hardcover',
         externalId: '501',
       });
+    });
+
+    it('switches a leftover hardcover import to Read in BookOrbit without a duplicate', async () => {
+      await service.importExternalRead(1, 10, {
+        provider: 'hardcover',
+        externalId: 'user-book:88',
+        startedOn: '2024-01-02',
+        endedOn: '2024-01-09',
+        outcome: 'completed',
+      });
+
+      const inApp = await service.applyManualStatus(1, 10, 'read', undefined, undefined, '2026-07-12', { elsewhere: false });
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.rows[0]).toMatchObject({
+        origin: 'manual',
+        startedOn: '2024-01-02',
+        endedOn: '2024-01-09',
+        externalProvider: 'hardcover',
+        externalId: 'user-book:88',
+      });
+      expect(inApp).toMatchObject({ status: 'read', elsewhere: false });
+    });
+
+    it('leaves a hardcover import origin alone when the picker stays on Read elsewhere', async () => {
+      await service.importExternalRead(1, 10, {
+        provider: 'hardcover',
+        externalId: 'user-book:89',
+        startedOn: null,
+        endedOn: null,
+        outcome: 'completed',
+      });
+
+      const elsewhere = await service.applyManualStatus(1, 10, 'read', undefined, undefined, '2026-07-12', { elsewhere: true });
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.rows[0]).toMatchObject({ origin: 'hardcover', externalProvider: 'hardcover' });
+      expect(elsewhere).toMatchObject({ status: 'read', elsewhere: true });
     });
   });
 });

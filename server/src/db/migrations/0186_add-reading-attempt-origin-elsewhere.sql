@@ -1,12 +1,8 @@
 ALTER TABLE "reading_attempts" DROP CONSTRAINT "reading_attempts_origin_chk";--> statement-breakpoint
 ALTER TABLE "reading_attempts" ADD CONSTRAINT "reading_attempts_origin_chk" CHECK ("reading_attempts"."origin" in ('manual', 'bookorbit', 'kobo', 'koreader', 'hardcover', 'migration', 'elsewhere'));--> statement-breakpoint
--- Existing Hardcover-imported completed reads become "Read elsewhere". external_provider stays hardcover.
-UPDATE "reading_attempts"
-SET "origin" = 'elsewhere'
-WHERE "origin" = 'hardcover'
-  AND "outcome" = 'completed'
-  AND "deleted_at" IS NULL;--> statement-breakpoint
--- Legacy Hardcover status-pull ghosts (origin=manual, null finished_at, no sessions, synced read).
+-- Legacy Hardcover status-pull ghosts (origin=manual, null finished_at, no sessions, synced read)
+-- become Read elsewhere. Completed Hardcover imports keep origin='hardcover'; elsewhere is derived
+-- at read time from origin in ('elsewhere', 'hardcover') so genuine-local evidence stays unchanged.
 UPDATE "reading_attempts" AS "ra"
 SET "origin" = 'elsewhere'
 WHERE "ra"."origin" = 'manual'

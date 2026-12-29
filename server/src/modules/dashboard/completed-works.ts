@@ -30,8 +30,8 @@ export interface CompletedCountLocalBook {
   isbn10: string | null;
   /**
    * True when source=auto, sessions, app/device attempts, or a non-ghost
-   * manual/elsewhere completion exist. Read elsewhere must stay genuine when the
-   * reader switches labels so the Completed total does not move.
+   * manual/picker-elsewhere completion exist (Hardcover-imported attempts never count).
+   * Switching Read in BookOrbit ↔ Read elsewhere must not flip this flag.
    */
   hasGenuineLocalCompletion: boolean;
 }

@@ -30,13 +30,18 @@ function outcomeForStatus(status: ReadStatus): ReadingAttemptOutcome | null {
 /**
  * Reclassify an existing completed finish between BookOrbit and elsewhere.
  * Device / auto origins stay put when the user picks "Read in BookOrbit".
+ * Leftover `hardcover` imports already read as elsewhere, so they are not rewritten
+ * when the picker stays on Read elsewhere.
  */
 function originSwitchPatch(
   latestOrigin: ReadingAttemptOrigin,
   targetOrigin: ReadingAttemptOrigin | null,
 ): { origin: ReadingAttemptOrigin } | Record<string, never> {
   if (!targetOrigin || latestOrigin === targetOrigin) return {};
-  if (targetOrigin === 'elsewhere') return { origin: 'elsewhere' };
+  if (targetOrigin === 'elsewhere') {
+    if (latestOrigin === 'hardcover') return {};
+    return { origin: 'elsewhere' };
+  }
   if (attemptIsElsewhere(latestOrigin)) return { origin: 'manual' };
   return {};
 }
@@ -482,14 +487,15 @@ export class ReadingAttemptService {
       // so we seed a closed hardcover attempt instead of an active one that updateManual would later
       // close as origin='manual'.
       if (closedOutcome) {
-        // Completed Hardcover imports land as Read elsewhere so Completed in BookOrbit stays app-local.
+        // Completed imports keep origin='hardcover'; Read elsewhere is derived at read time so
+        // Completed-tile genuine evidence and listened bucketing stay aligned with PR #26.
         await this.repo.create(tx, {
           userId,
           bookId,
           startedOn: input.startedOn,
           endedOn: input.endedOn,
           outcome: closedOutcome,
-          origin: closedOutcome === 'completed' ? 'elsewhere' : 'hardcover',
+          origin: 'hardcover',
           externalProvider: input.provider,
           externalId: input.externalId,
         });

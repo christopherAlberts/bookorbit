@@ -75,10 +75,9 @@ export type UserBookStatus = {
   finishedAt: string | null;
   updatedAt: string;
   /**
-   * True when status is `read` and the finish was recorded outside BookOrbit
-   * (manual "Read elsewhere", Hardcover import, or legacy Hardcover status-pull ghost).
-   * Absent or false means a BookOrbit / device / in-app finish. Filters that only care
-   * about `status === 'read'` ignore this field.
+   * True when status is `read` and the latest completed attempt origin is Read elsewhere
+   * (`elsewhere` or leftover `hardcover`). Absent or false means a BookOrbit / device /
+   * in-app finish. Filters that only care about `status === 'read'` ignore this field.
    */
   elsewhere?: boolean;
 };

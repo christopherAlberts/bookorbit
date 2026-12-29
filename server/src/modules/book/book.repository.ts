@@ -26,6 +26,7 @@ import {
   getBookMediaKind,
   isAudioFormat,
   isComicFormat,
+  isElsewhereReadingAttemptOrigin,
   normalizeCoverAspectRatio,
 } from '@bookorbit/types';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
@@ -1021,7 +1022,9 @@ export class BookRepository {
         desc(readingAttempts.id),
       );
     const elsewhereIds = new Set(
-      elsewhereRows.filter((row) => row.bookId != null && (row.origin === 'elsewhere' || row.origin === 'hardcover')).map((row) => row.bookId!),
+      elsewhereRows
+        .filter((row) => row.bookId != null && isElsewhereReadingAttemptOrigin(row.origin))
+        .map((row) => row.bookId!),
     );
     return statusRows.map((row) => ({ ...row, elsewhere: row.status === 'read' && elsewhereIds.has(row.bookId) }));
   }

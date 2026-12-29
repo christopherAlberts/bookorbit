@@ -223,4 +223,29 @@ describe('countLocalCompletedWorks', () => {
     expect(result.listenedCount).toBe(0);
     expect(result.completedWorkBookIds).toEqual(new Set([70, 71]));
   });
+
+  it('keeps mixed listened bucketing when the ebook copy is a non-genuine Hardcover import', () => {
+    const result = countLocalCompletedWorks(
+      [
+        book({
+          bookId: 80,
+          title: 'Imported Pair',
+          primaryFileFormat: 'epub',
+          linkGroupId: 12,
+          hasGenuineLocalCompletion: false,
+        }),
+        book({
+          bookId: 81,
+          title: 'Imported Pair',
+          primaryFileFormat: 'm4b',
+          linkGroupId: 12,
+          hasGenuineLocalCompletion: true,
+        }),
+      ],
+      [],
+      [],
+    );
+
+    expect(result).toMatchObject({ total: 1, listenedCount: 1 });
+  });
 });
