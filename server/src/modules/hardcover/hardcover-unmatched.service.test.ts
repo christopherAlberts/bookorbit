@@ -168,7 +168,7 @@ describe('HardcoverUnmatchedService', () => {
       if (excludePasswordProtected === false) return Promise.resolve([9]);
       return Promise.resolve([9]);
     });
-    mockRepo.findImportCandidateBooks.mockResolvedValue([localBook({ bookId: 42, isbn13: '9789999999999' })]);
+    mockRepo.findImportCandidateBooks.mockResolvedValue([localBook({ bookId: 42, isbn13: '9789999999999', status: 'read' })]);
 
     const result = await makeService().getUnmatchedBooks(makeUser());
 
@@ -197,6 +197,153 @@ describe('HardcoverUnmatchedService', () => {
       on_hold: 0,
       abandoned: 0,
     });
+  });
+
+  it('keeps In Library on tied ebook/audiobook copies and prefers the read ebook', async () => {
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverUserBook({
+              book_id: 501,
+              status_id: 3,
+              book: {
+                id: 501,
+                title: 'Tied Work',
+                slug: 'tied-work',
+                release_year: 2020,
+                cached_contributors: [{ author: { name: 'Ada Lovelace' } }],
+                image: null,
+              },
+            }),
+          ],
+        },
+      ],
+    });
+    mockRepo.findImportCandidateBooks.mockResolvedValue([
+      localBook({ bookId: 42, title: 'Tied Work', primaryFileFormat: 'epub', status: 'read', hardcoverMetadataId: '501' }),
+      localBook({ bookId: 43, title: 'Tied Work', primaryFileFormat: 'm4b', status: 'read', hardcoverMetadataId: '501' }),
+    ]);
+    mockRepo.findBookStatesByBookIds.mockResolvedValue([]);
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.books[0]?.matchedBookId).toBe(42);
+    expect(result.unmatchedCounts.read).toBe(0);
+  });
+
+  it('counts a Hardcover Read matched only to unread local copies as unmatched for Completed dedup', async () => {
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverUserBook({
+              book_id: 501,
+              status_id: 3,
+              edition: { id: 21, isbn_13: '9789999999999', isbn_10: null, image: null },
+              book: {
+                id: 501,
+                title: 'Unread Local Match',
+                slug: 'unread-local-match',
+                release_year: 2020,
+                cached_contributors: [{ author: { name: 'Ada Lovelace' } }],
+                image: null,
+              },
+            }),
+          ],
+        },
+      ],
+    });
+    mockRepo.findImportCandidateBooks.mockResolvedValue([
+      localBook({ bookId: 42, title: 'Unread Local Match', isbn13: '9789999999999', status: null }),
+    ]);
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.books[0]?.matchedBookId).toBe(42);
+    expect(result.counts.read).toBe(1);
+    expect(result.unmatchedCounts.read).toBe(1);
+  });
+
+  it('does not treat a wrong title_author state as a completed local match for dedup', async () => {
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverUserBook({
+              id: 2001,
+              book_id: 801,
+              status_id: 3,
+              edition: { id: 21, isbn_13: null, isbn_10: null, image: null },
+              book: {
+                id: 801,
+                title: 'Alloy Saga: The First Alloy',
+                slug: 'alloy-saga-the-first-alloy',
+                release_year: 2006,
+                cached_contributors: [{ author: { name: 'Ada Lovelace' } }],
+                image: null,
+              },
+            }),
+          ],
+        },
+      ],
+    });
+    mockRepo.findImportCandidateBooks.mockResolvedValue([localBook({ bookId: 42, title: 'Alloy Saga: Hidden Chronicle', status: 'read' })]);
+    mockRepo.findBookStatesByBookIds.mockResolvedValue([
+      {
+        bookId: 42,
+        hardcoverBookId: 801,
+        matchMethod: 'title_author',
+        matchError: null,
+      },
+    ]);
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    // Shelf may still surface the stored link; Completed unmatchedCounts must not drop the HC Read.
+    expect(result.books[0]?.matchedBookId).toBe(42);
+    expect(result.unmatchedCounts.read).toBe(1);
+  });
+
+  it('rejects fuzzy matches between different series volumes for matching', async () => {
+    mockClient.query.mockResolvedValue({
+      me: [
+        {
+          user_books: [
+            hardcoverUserBook({
+              id: 2002,
+              book_id: 802,
+              status_id: 3,
+              edition: { id: 22, isbn_13: null, isbn_10: null, image: null },
+              book: {
+                id: 802,
+                title: 'Orchard Tales: Autumn Harvest',
+                slug: 'orchard-tales-autumn-harvest',
+                release_year: 2021,
+                cached_contributors: [{ author: { name: 'Farm Writer' } }],
+                image: null,
+              },
+            }),
+          ],
+        },
+      ],
+    });
+    mockRepo.findImportCandidateBooks.mockResolvedValue([
+      localBook({
+        bookId: 42,
+        title: 'Orchard Tales: Spring Planting',
+        authors: ['Farm Writer'],
+        status: 'read',
+        isbn13: null,
+        isbn10: null,
+      }),
+    ]);
+    mockRepo.findBookStatesByBookIds.mockResolvedValue([]);
+
+    const result = await makeService().getUnmatchedBooks(makeUser());
+
+    expect(result.books[0]?.matchedBookId).toBeNull();
+    expect(result.unmatchedCounts.read).toBe(1);
   });
 
   it('keeps matchedBookId null for locked private matches while excluding them from unmatchedCounts', async () => {

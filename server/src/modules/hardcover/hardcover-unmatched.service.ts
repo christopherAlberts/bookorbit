@@ -1,4 +1,5 @@
 import {
+  isAudioFormat,
   type HardcoverUnmatchedBook,
   type HardcoverUnmatchedBooksCounts,
   type HardcoverUnmatchedBooksResponse,
@@ -8,6 +9,7 @@ import { Injectable, Logger } from '@nestjs/common';
 
 import type { RequestUser } from '../../common/types/request-user';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
+import { titlesCompatibleForWork } from '../../common/utils/work-title.utils';
 import { LibraryService } from '../library/library.service';
 import { HARDCOVER_STATUS } from './hardcover.constants';
 import { HardcoverClientService } from './hardcover-client.service';
@@ -103,10 +105,16 @@ interface HardcoverShelfUserBook {
 
 interface LocalIndexes {
   byHardcoverId: Map<number, HardcoverImportLocalBook[]>;
+  /** Hardcover ids that only arrived via title_author state links (eligible for counting-time rejection). */
+  titleAuthorHardcoverIds: Set<number>;
   byHardcoverSlug: Map<string, HardcoverImportLocalBook[]>;
   byIsbn: Map<string, HardcoverImportLocalBook[]>;
+  byBookId: Map<number, HardcoverImportLocalBook>;
+  readLinkGroupIds: Set<number>;
   fuzzy: HardcoverImportFuzzyIndex;
 }
+
+type MatchMode = 'shelf' | 'counting';
 
 const EMPTY_COUNTS: HardcoverUnmatchedBooksCounts = {
   all: 0,
@@ -229,13 +237,24 @@ export class HardcoverUnmatchedService {
       const status = STATUS_MAP[hardcoverBook.status_id];
       if (!status) continue;
 
-      const matchedBookId = await this.findLocalMatch(hardcoverBook, unlockedIndexes);
-      const matchedAnywhere =
-        matchedBookId != null || (lockedInclusiveIndexes != null && (await this.findLocalMatch(hardcoverBook, lockedInclusiveIndexes)) != null);
+      const shelfMatch = await this.findLocalMatch(hardcoverBook, unlockedIndexes, 'shelf');
+      const countingUnlocked = await this.findLocalMatches(hardcoverBook, unlockedIndexes, 'counting');
+      const countingLocked = lockedInclusiveIndexes != null ? await this.findLocalMatches(hardcoverBook, lockedInclusiveIndexes, 'counting') : [];
 
-      const shelfBook = this.toShelfBook(hardcoverBook, status, matchedBookId);
+      // Completed dedup: a Hardcover Read whose only local copies are unread still counts as
+      // Hardcover-only. Matches inside locked private libraries never do (ownership stays silent).
+      const matchedToCompletedWork =
+        countingUnlocked.some(
+          (book) => book.status === 'read' || (book.linkGroupId != null && unlockedIndexes.readLinkGroupIds.has(book.linkGroupId)),
+        ) ||
+        countingLocked.some(
+          (book) => book.status === 'read' || (book.linkGroupId != null && (lockedInclusiveIndexes?.readLinkGroupIds.has(book.linkGroupId) ?? false)),
+        );
+      const matchedInPrivateOnly = countingUnlocked.length === 0 && countingLocked.length > 0;
+
+      const shelfBook = this.toShelfBook(hardcoverBook, status, shelfMatch?.bookId ?? null);
       shelfBooks.push(shelfBook);
-      if (!matchedAnywhere) unmatchedBooks.push(shelfBook);
+      if (!matchedToCompletedWork && !matchedInPrivateOnly) unmatchedBooks.push(shelfBook);
     }
 
     const counts = countByStatus(shelfBooks);
@@ -282,13 +301,17 @@ export class HardcoverUnmatchedService {
   private buildIndexes(books: HardcoverImportLocalBook[], states: Array<Awaited<ReturnType<HardcoverRepository['findBookState']>>>): LocalIndexes {
     const indexes: LocalIndexes = {
       byHardcoverId: new Map(),
+      titleAuthorHardcoverIds: new Set(),
       byHardcoverSlug: new Map(),
       byIsbn: new Map(),
+      byBookId: new Map(books.map((book) => [book.bookId, book])),
+      readLinkGroupIds: new Set(),
       fuzzy: new HardcoverImportFuzzyIndex(books),
     };
-    const booksById = new Map(books.map((book) => [book.bookId, book]));
 
     for (const book of books) {
+      if (book.status === 'read' && book.linkGroupId != null) indexes.readLinkGroupIds.add(book.linkGroupId);
+
       const metadataId = book.hardcoverMetadataId?.trim();
       if (metadataId) {
         const numericId = parseHardcoverBookId(metadataId);
@@ -304,34 +327,56 @@ export class HardcoverUnmatchedService {
 
     for (const state of states) {
       if (!state) continue;
-      const book = booksById.get(state.bookId);
+      const book = indexes.byBookId.get(state.bookId);
       if (book && state.hardcoverBookId != null && !state.matchError) {
         pushUnique(indexes.byHardcoverId, state.hardcoverBookId, book);
+        if (state.matchMethod === 'title_author') indexes.titleAuthorHardcoverIds.add(state.hardcoverBookId);
       }
     }
 
     return indexes;
   }
 
-  private async findLocalMatch(hardcoverBook: HardcoverShelfUserBook, indexes: LocalIndexes): Promise<number | null> {
-    const byId = uniqueCandidate(indexes.byHardcoverId.get(hardcoverBook.book_id));
-    if (byId) return byId.bookId;
+  private async findLocalMatch(
+    hardcoverBook: HardcoverShelfUserBook,
+    indexes: LocalIndexes,
+    mode: MatchMode,
+  ): Promise<HardcoverImportLocalBook | null> {
+    const matches = await this.findLocalMatches(hardcoverBook, indexes, mode);
+    return preferCandidate(matches);
+  }
+
+  private async findLocalMatches(hardcoverBook: HardcoverShelfUserBook, indexes: LocalIndexes, mode: MatchMode): Promise<HardcoverImportLocalBook[]> {
+    const hardcoverTitle = hardcoverBook.book?.title ?? null;
+
+    const byId = indexes.byHardcoverId.get(hardcoverBook.book_id) ?? [];
+    if (byId.length > 0) {
+      if (mode === 'shelf') return uniqueBooks(byId);
+      // Counting: drop obviously wrong stored title_author links, then keep searching.
+      const plausible = indexes.titleAuthorHardcoverIds.has(hardcoverBook.book_id)
+        ? byId.filter((book) => titlesCompatibleForWork(hardcoverTitle, book.title))
+        : byId;
+      if (plausible.length > 0) return uniqueBooks(plausible);
+    }
 
     const slug = hardcoverBook.book?.slug ? normalizeSlug(hardcoverBook.book.slug) : null;
-    const bySlug = slug ? uniqueCandidate(indexes.byHardcoverSlug.get(slug)) : null;
-    if (bySlug) return bySlug.bookId;
+    const bySlug = slug ? (indexes.byHardcoverSlug.get(slug) ?? []) : [];
+    if (bySlug.length > 0) return uniqueBooks(bySlug);
 
     const isbnCandidates = [hardcoverBook.edition?.isbn_13, hardcoverBook.edition?.isbn_10]
       .map(normalizeIsbn)
       .filter((isbn): isbn is string => Boolean(isbn));
     for (const isbn of isbnCandidates) {
-      const byIsbn = uniqueCandidate(indexes.byIsbn.get(isbn));
-      if (byIsbn) return byIsbn.bookId;
+      const byIsbn = indexes.byIsbn.get(isbn) ?? [];
+      if (byIsbn.length > 0) return uniqueBooks(byIsbn);
     }
 
     const authors = extractHardcoverAuthors(hardcoverBook.book?.cached_contributors);
-    const titleMatch = await indexes.fuzzy.findMatch(hardcoverBook.book?.title ?? null, authors);
-    return titleMatch?.book.bookId ?? null;
+    const titleMatch = await indexes.fuzzy.findMatch(hardcoverTitle, authors);
+    if (!titleMatch) return [];
+    // Fuzzy index strips after ':' which collapses series mates; require a work-compatible title.
+    if (!titlesCompatibleForWork(hardcoverTitle, titleMatch.book.title)) return [];
+    return [titleMatch.book];
   }
 
   private toShelfBook(
@@ -380,11 +425,26 @@ function sameLibraryIds(left: number[], right: number[]): boolean {
   return left.every((id) => rightSet.has(id));
 }
 
-function uniqueCandidate(candidates: HardcoverImportLocalBook[] | undefined): HardcoverImportLocalBook | null {
-  if (!candidates || candidates.length === 0) return null;
+function uniqueBooks(candidates: HardcoverImportLocalBook[]): HardcoverImportLocalBook[] {
   const unique = new Map(candidates.map((book) => [book.bookId, book]));
-  if (unique.size !== 1) return null;
-  return unique.values().next().value ?? null;
+  return [...unique.values()];
+}
+
+/**
+ * Prefer a locally completed copy for In Library, then an ebook over an audiobook, then the
+ * lowest id. Tied ebook/audiobook copies used to clear matchedBookId entirely.
+ */
+function preferCandidate(candidates: HardcoverImportLocalBook[]): HardcoverImportLocalBook | null {
+  if (candidates.length === 0) return null;
+  return [...candidates].sort((left, right) => {
+    const leftRead = left.status === 'read' ? 0 : 1;
+    const rightRead = right.status === 'read' ? 0 : 1;
+    if (leftRead !== rightRead) return leftRead - rightRead;
+    const leftAudio = left.primaryFileFormat != null && isAudioFormat(left.primaryFileFormat) ? 1 : 0;
+    const rightAudio = right.primaryFileFormat != null && isAudioFormat(right.primaryFileFormat) ? 1 : 0;
+    if (leftAudio !== rightAudio) return leftAudio - rightAudio;
+    return left.bookId - right.bookId;
+  })[0]!;
 }
 
 function pushUnique<K>(map: Map<K, HardcoverImportLocalBook[]>, key: K, book: HardcoverImportLocalBook): void {

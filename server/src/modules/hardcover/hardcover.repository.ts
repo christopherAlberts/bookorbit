@@ -71,6 +71,8 @@ export interface HardcoverImportLocalBook {
   startedAt: Date | null;
   finishedAt: Date | null;
   progress: number | null;
+  /** Present when the book belongs to a book_links group; used by Completed dedup. */
+  linkGroupId?: number | null;
 }
 
 @Injectable()
@@ -476,6 +478,7 @@ export class HardcoverRepository {
         startedAt: schema.userBookStatus.startedAt,
         finishedAt: schema.userBookStatus.finishedAt,
         progress: maxProgressSq.maxProgress,
+        linkGroupId: schema.bookLinks.groupId,
       })
       .from(schema.books)
       .leftJoin(schema.bookMetadata, eq(schema.bookMetadata.bookId, schema.books.id))
@@ -483,6 +486,7 @@ export class HardcoverRepository {
       .leftJoin(schema.authors, eq(schema.authors.id, schema.bookAuthors.authorId))
       .leftJoin(schema.userBookStatus, and(eq(schema.userBookStatus.bookId, schema.books.id), eq(schema.userBookStatus.userId, userId)))
       .leftJoin(schema.bookFiles, eq(schema.bookFiles.id, schema.books.primaryFileId))
+      .leftJoin(schema.bookLinks, eq(schema.bookLinks.bookId, schema.books.id))
       .leftJoin(maxProgressSq, eq(maxProgressSq.bookId, schema.books.id))
       .where(and(inArray(schema.books.libraryId, accessibleLibraryIds), eq(schema.books.status, 'present'), ...contentFilterClauses))
       .groupBy(
@@ -497,6 +501,7 @@ export class HardcoverRepository {
         schema.userBookStatus.startedAt,
         schema.userBookStatus.finishedAt,
         maxProgressSq.maxProgress,
+        schema.bookLinks.groupId,
       );
 
     return rows.map((row) => ({
@@ -512,6 +517,7 @@ export class HardcoverRepository {
       startedAt: row.startedAt,
       finishedAt: row.finishedAt,
       progress: row.progress,
+      linkGroupId: row.linkGroupId,
     }));
   }
 

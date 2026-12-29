@@ -117,6 +117,11 @@ describe('attemptOwnedReadId', () => {
     expect(attemptOwnedReadId({ externalProvider: 'hardcover', externalId: '0' })).toBeNull();
     expect(attemptOwnedReadId({ externalProvider: 'hardcover', externalId: '-3' })).toBeNull();
   });
+
+  it('ignores user-book stamps including second-copy :book- suffixes', () => {
+    expect(attemptOwnedReadId({ externalProvider: 'hardcover', externalId: 'user-book:1000' })).toBeNull();
+    expect(attemptOwnedReadId({ externalProvider: 'hardcover', externalId: 'user-book:1000:book-42' })).toBeNull();
+  });
 });
 
 describe('readTargetForAttempt', () => {
