@@ -28,7 +28,11 @@ export interface CompletedCountLocalBook {
   hardcoverMetadataId: string | null;
   isbn13: string | null;
   isbn10: string | null;
-  /** True when source=auto, sessions, app/device attempts, or a non-ghost manual completion exist. */
+  /**
+   * True when source=auto, sessions, app/device attempts, or a non-ghost
+   * manual/elsewhere completion exist. Read elsewhere must stay genuine when the
+   * reader switches labels so the Completed total does not move.
+   */
   hasGenuineLocalCompletion: boolean;
 }
 

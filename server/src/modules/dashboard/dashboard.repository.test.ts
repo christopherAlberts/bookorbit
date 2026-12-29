@@ -133,6 +133,58 @@ describe('DashboardRepository', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
+  it('groups Completed works by Hardcover user-book stamps regardless of attempt origin', async () => {
+    const { repo, queries } = (() => {
+      const db = drizzle.mock({ schema });
+      const queries: { sql: string; params: unknown[] }[] = [];
+      vi.spyOn((db as unknown as { session: { prepareQuery: (...args: unknown[]) => unknown } }).session, 'prepareQuery').mockImplementation(
+        (query: unknown) => {
+          const { sql, params } = query as { sql: string; params: unknown[] };
+          queries.push({ sql: sql.replaceAll(/\s+/g, ' '), params });
+          const prepared = { setToken: () => prepared, execute: () => Promise.resolve([]) };
+          return prepared;
+        },
+      );
+      return { repo: new DashboardRepository(db as never), queries };
+    })();
+
+    await (
+      repo as unknown as { findCompletedCountHardcoverAttempts: (userId: number, libraryIds: number[]) => Promise<unknown> }
+    ).findCompletedCountHardcoverAttempts(11, [2]);
+
+    const { sql, params } = queries[0]!;
+    expect(sql).toContain('"reading_attempts"."external_provider" = $');
+    expect(sql).toContain('"reading_attempts"."outcome" = $');
+    expect(params).toEqual(expect.arrayContaining(['hardcover', 'completed']));
+    expect(sql).not.toContain('"reading_attempts"."origin"');
+  });
+
+  it('treats elsewhere completions as genuine evidence unless they match the status-pull ghost pattern', async () => {
+    const { repo, queries } = (() => {
+      const db = drizzle.mock({ schema });
+      const queries: { sql: string; params: unknown[] }[] = [];
+      vi.spyOn((db as unknown as { session: { prepareQuery: (...args: unknown[]) => unknown } }).session, 'prepareQuery').mockImplementation(
+        (query: unknown) => {
+          const { sql, params } = query as { sql: string; params: unknown[] };
+          queries.push({ sql: sql.replaceAll(/\s+/g, ' '), params });
+          const prepared = { setToken: () => prepared, execute: () => Promise.resolve([]) };
+          return prepared;
+        },
+      );
+      return { repo: new DashboardRepository(db as never), queries };
+    })();
+
+    await (repo as unknown as { findCompletedCountLocalBooks: (bookIds: number[], userId: number) => Promise<unknown> }).findCompletedCountLocalBooks(
+      [10],
+      11,
+    );
+
+    const { sql } = queries[0]!;
+    expect(sql).toContain(`"reading_attempts"."origin" in ('manual', 'elsewhere')`);
+    expect(sql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
+    expect(sql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
+  });
+
   it('returns a zero completed breakdown when no local read rows exist', async () => {
     const seedChain = makeLimitChain([]);
     seedChain.where.mockResolvedValue([]);

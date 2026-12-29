@@ -412,14 +412,17 @@ export class DashboardRepository {
         and ${readingAttempts.origin} in ('bookorbit', 'kobo', 'koreader', 'migration')
     )`;
 
-    const hasGenuineManualCompletion = sql<boolean>`(
+    // manual + elsewhere share this gate so switching Read in BookOrbit ↔ Read elsewhere
+    // does not flip genuine evidence (and therefore the Completed total / listened bucket).
+    // Status-pull ghosts stay non-genuine via the finished_at / hardcover / sessions carve-out.
+    const hasGenuineManualOrElsewhereCompletion = sql<boolean>`(
       exists (
         select 1 from ${readingAttempts}
         where ${readingAttempts.userId} = ${userId}
           and ${readingAttempts.bookId} = ${books.id}
           and ${readingAttempts.outcome} = 'completed'
           and ${readingAttempts.deletedAt} is null
-          and ${readingAttempts.origin} = 'manual'
+          and ${readingAttempts.origin} in ('manual', 'elsewhere')
       )
       and not (
         ${userBookStatus.finishedAt} is null
@@ -451,7 +454,7 @@ export class DashboardRepository {
         authorsCsv: sql<string>`coalesce(string_agg(${authors.name}, '||' order by ${bookAuthors.displayOrder}, ${bookAuthors.authorId}), '')`,
         hasReadingSessions,
         hasAppOrDeviceCompletedAttempt,
-        hasGenuineManualCompletion,
+        hasGenuineManualOrElsewhereCompletion,
       })
       .from(books)
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
@@ -488,7 +491,7 @@ export class DashboardRepository {
         row.source === 'auto' ||
         Boolean(row.hasReadingSessions) ||
         Boolean(row.hasAppOrDeviceCompletedAttempt) ||
-        Boolean(row.hasGenuineManualCompletion),
+        Boolean(row.hasGenuineManualOrElsewhereCompletion),
     }));
   }
 
@@ -509,6 +512,9 @@ export class DashboardRepository {
 
   private async findCompletedCountHardcoverAttempts(userId: number, accessibleLibraryIds: number[]): Promise<CompletedCountHardcoverAttempt[]> {
     if (accessibleLibraryIds.length === 0) return [];
+    // Key off external_provider + user-book stamps, not origin: completed Hardcover imports
+    // become origin=elsewhere, and switching Read elsewhere ↔ BookOrbit may leave origin=manual
+    // while keeping the same external_id for work grouping.
     const rows = await this.db
       .select({
         bookId: readingAttempts.bookId,
@@ -519,7 +525,6 @@ export class DashboardRepository {
       .where(
         and(
           eq(readingAttempts.userId, userId),
-          eq(readingAttempts.origin, 'hardcover'),
           eq(readingAttempts.externalProvider, 'hardcover'),
           eq(readingAttempts.outcome, 'completed'),
           isNull(readingAttempts.deletedAt),
