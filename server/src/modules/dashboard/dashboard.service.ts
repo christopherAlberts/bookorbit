@@ -140,12 +140,13 @@ export class DashboardService {
   }
 
   /**
-   * Deduplicated Completed summary for the dashboard header widget. Local scope counts every local
-   * `read` row in accessible non-private libraries (including Hardcover-imported status), then adds
-   * unmatched Hardcover Read. This is intentionally broader than the Completed in BookOrbit shelf,
-   * which excludes Hardcover status-pull ghosts and only lists app-finished books. Hardcover-only
-   * Read books reuse `unmatchedCounts` from the From Hardcover shelf cache so locked
-   * private-library matches stay private and are never double-counted.
+   * Deduplicated Completed summary for the dashboard header widget. Local scope counts distinct
+   * works (book_links, shared Hardcover identity, conservative title/author) marked read in
+   * accessible non-private libraries, then adds Hardcover Read works not already covered by those
+   * local works. Intentionally broader than the Completed in BookOrbit shelf, which excludes
+   * Hardcover status-pull ghosts. Hardcover-only reads reuse `unmatchedCounts` from the From
+   * Hardcover shelf cache so locked private-library matches stay private and unread-only local
+   * matches still count once on the Hardcover side.
    */
   async getCompletedCount(user: RequestUser): Promise<DashboardCompletedCountResponse> {
     const startedAt = Date.now();
@@ -155,7 +156,7 @@ export class DashboardService {
     const contentFilters = user.isSuperuser ? undefined : user.contentFilters;
     const local =
       accessibleLibraryIds.length === 0
-        ? { total: 0, listenedCount: 0 }
+        ? { total: 0, listenedCount: 0, completedWorkBookIds: [] }
         : await this.dashboardRepo.countCompletedBooksBreakdown(accessibleLibraryIds, user.id, contentFilters);
 
     const hardcover = await this.resolveHardcoverCompletedContribution(user);
@@ -169,9 +170,8 @@ export class DashboardService {
 
   private async resolveHardcoverCompletedContribution(user: RequestUser) {
     try {
-      // Reuses the From Hardcover shelf cache. Full `counts` include matched titles for the shelf UI;
-      // Completed dedup must use `unmatchedCounts` so locked private-library matches stay silent
-      // (never leaked as In Library) and are never double-counted as Hardcover-only.
+      // Reuses the From Hardcover shelf cache. `unmatchedCounts.read` already excludes completed
+      // local works and private-library matches while keeping unread-only local matches.
       const unmatched = await this.hardcoverUnmatchedService.getUnmatchedBooks(user);
       const state = hardcoverStateFromUnmatched(unmatched.state);
       if (state === 'unconfigured' || state === 'disabled' || state === 'error') {

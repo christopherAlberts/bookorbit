@@ -38,7 +38,7 @@ function makeService() {
     countContinueReadingBooks: vi.fn().mockResolvedValue(0),
     countContinueListeningBooks: vi.fn().mockResolvedValue(0),
     countCompletedBooks: vi.fn().mockResolvedValue(0),
-    countCompletedBooksBreakdown: vi.fn().mockResolvedValue({ total: 0, listenedCount: 0 }),
+    countCompletedBooksBreakdown: vi.fn().mockResolvedValue({ total: 0, listenedCount: 0, completedWorkBookIds: [] }),
     countWantToReadBooks: vi.fn().mockResolvedValue(0),
   };
   const bookReadService = {
@@ -276,7 +276,7 @@ describe('DashboardService', () => {
     const user = makeUser({ id: 21 });
     // Password-protected libraries are always excluded from the dashboard via findAccessibleLibraryIds(..., 'always').
     libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
-    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 128, listenedCount: 4 });
+    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 128, listenedCount: 4, completedWorkBookIds: [1, 2] });
     hardcoverUnmatchedService.getUnmatchedBooks.mockResolvedValue({
       state: 'unconfigured',
       books: [],
@@ -307,8 +307,8 @@ describe('DashboardService', () => {
     const { service, dashboardRepo, libraryService, hardcoverUnmatchedService } = makeService();
     const user = makeUser({ id: 21 });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
-    // Includes Hardcover-imported local read rows (19) plus 2 app-finished listens = 21 local.
-    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 21, listenedCount: 2 });
+    // Distinct local works (21) plus unmatchedCounts.read Hardcover-only works (71).
+    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 21, listenedCount: 2, completedWorkBookIds: [1] });
     hardcoverUnmatchedService.getUnmatchedBooks.mockResolvedValue({
       state: 'ready',
       books: [],
@@ -335,7 +335,7 @@ describe('DashboardService', () => {
     const { service, dashboardRepo, libraryService, hardcoverUnmatchedService } = makeService();
     const user = makeUser({ id: 21 });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([404]);
-    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 21, listenedCount: 2 });
+    dashboardRepo.countCompletedBooksBreakdown.mockResolvedValue({ total: 21, listenedCount: 2, completedWorkBookIds: [1] });
     hardcoverUnmatchedService.getUnmatchedBooks.mockResolvedValue({
       state: 'error',
       books: [],

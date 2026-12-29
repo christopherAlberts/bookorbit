@@ -235,9 +235,10 @@ export interface HardcoverUnmatchedBooksResponse {
   /** Full Hardcover shelf status counts (includes locally matched books). */
   counts: HardcoverUnmatchedBooksCounts;
   /**
-   * Status counts after excluding every local match, including matches that exist only inside
-   * locked password-protected libraries. Used by Completed dedup so private ownership is never
-   * counted as Hardcover-only and never leaked via `matchedBookId`.
+   * Status counts for Completed dedup: excludes matches to locally completed works (and link-group
+   * siblings of those works) plus matches that exist only inside locked password-protected
+   * libraries. A Hardcover Read whose local copies are all unread still appears here. Private
+   * ownership is never leaked via `matchedBookId`.
    */
   unmatchedCounts: HardcoverUnmatchedBooksCounts;
   cachedAt: string | null;
