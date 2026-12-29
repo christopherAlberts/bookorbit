@@ -15,7 +15,7 @@ import { HARDCOVER_STATUS } from './hardcover.constants';
 import { HardcoverClientService } from './hardcover-client.service';
 import { parseHardcoverBookId } from './hardcover-id.utils';
 import { HardcoverImportFuzzyIndex } from './hardcover-import-fuzzy-index';
-import { type HardcoverImportLocalBook, HardcoverRepository } from './hardcover.repository';
+import { type HardcoverCompletedUserBookAttempt, type HardcoverImportLocalBook, HardcoverRepository } from './hardcover.repository';
 import { HardcoverSettingsService } from './hardcover-settings.service';
 import { HardcoverUnmatchedCache } from './hardcover-unmatched.cache';
 
@@ -110,6 +110,8 @@ interface LocalIndexes {
   byHardcoverSlug: Map<string, HardcoverImportLocalBook[]>;
   byIsbn: Map<string, HardcoverImportLocalBook[]>;
   byBookId: Map<number, HardcoverImportLocalBook>;
+  /** Completed Hardcover user-book attempt stamps → local copies (counting coverage only). */
+  byUserBookId: Map<number, HardcoverImportLocalBook[]>;
   readLinkGroupIds: Set<number>;
   fuzzy: HardcoverImportFuzzyIndex;
 }
@@ -273,11 +275,14 @@ export class HardcoverUnmatchedService {
 
   private async buildIndexesForLibraries(userId: number, libraryIds: number[]): Promise<LocalIndexes> {
     const localBooks = await this.repo.findImportCandidateBooks(userId, libraryIds, undefined);
-    const states = await this.repo.findBookStatesByBookIds(
-      userId,
-      localBooks.map((book) => book.bookId),
-    );
-    return this.buildIndexes(localBooks, states);
+    const [states, attempts] = await Promise.all([
+      this.repo.findBookStatesByBookIds(
+        userId,
+        localBooks.map((book) => book.bookId),
+      ),
+      this.repo.findCompletedHardcoverUserBookAttempts(userId, libraryIds),
+    ]);
+    return this.buildIndexes(localBooks, states, attempts);
   }
 
   private async fetchAllUserBooks(userId: number, token: string): Promise<HardcoverShelfUserBook[]> {
@@ -298,13 +303,18 @@ export class HardcoverUnmatchedService {
     return rows;
   }
 
-  private buildIndexes(books: HardcoverImportLocalBook[], states: Array<Awaited<ReturnType<HardcoverRepository['findBookState']>>>): LocalIndexes {
+  private buildIndexes(
+    books: HardcoverImportLocalBook[],
+    states: Array<Awaited<ReturnType<HardcoverRepository['findBookState']>>>,
+    attempts: HardcoverCompletedUserBookAttempt[],
+  ): LocalIndexes {
     const indexes: LocalIndexes = {
       byHardcoverId: new Map(),
       titleAuthorHardcoverIds: new Set(),
       byHardcoverSlug: new Map(),
       byIsbn: new Map(),
       byBookId: new Map(books.map((book) => [book.bookId, book])),
+      byUserBookId: new Map(),
       readLinkGroupIds: new Set(),
       fuzzy: new HardcoverImportFuzzyIndex(books),
     };
@@ -334,6 +344,11 @@ export class HardcoverUnmatchedService {
       }
     }
 
+    for (const attempt of attempts) {
+      const book = indexes.byBookId.get(attempt.bookId);
+      if (book) pushUnique(indexes.byUserBookId, attempt.hardcoverUserBookId, book);
+    }
+
     return indexes;
   }
 
@@ -359,6 +374,13 @@ export class HardcoverUnmatchedService {
       if (plausible.length > 0) return uniqueBooks(plausible);
     }
 
+    // Counting only: a completed user-book attempt is explicit coverage even when fuzzy ties or
+    // bare-subtitle editions would otherwise miss the local copy (and after wrong title_author links).
+    if (mode === 'counting') {
+      const byAttempt = indexes.byUserBookId.get(hardcoverBook.id) ?? [];
+      if (byAttempt.length > 0) return uniqueBooks(byAttempt);
+    }
+
     const slug = hardcoverBook.book?.slug ? normalizeSlug(hardcoverBook.book.slug) : null;
     const bySlug = slug ? (indexes.byHardcoverSlug.get(slug) ?? []) : [];
     if (bySlug.length > 0) return uniqueBooks(bySlug);
@@ -372,6 +394,11 @@ export class HardcoverUnmatchedService {
     }
 
     const authors = extractHardcoverAuthors(hardcoverBook.book?.cached_contributors);
+    if (mode === 'counting') {
+      const countingMatches = await indexes.fuzzy.findCountingMatches(hardcoverTitle, authors);
+      return uniqueBooks(countingMatches.map((match) => match.book).filter((book) => titlesCompatibleForWork(hardcoverTitle, book.title)));
+    }
+
     const titleMatch = await indexes.fuzzy.findMatch(hardcoverTitle, authors);
     if (!titleMatch) return [];
     // Fuzzy index strips after ':' which collapses series mates; require a work-compatible title.

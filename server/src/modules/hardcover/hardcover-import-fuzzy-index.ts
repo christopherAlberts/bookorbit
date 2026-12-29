@@ -32,11 +32,6 @@ export interface HardcoverImportFuzzyMatch {
   confidence: number;
 }
 
-interface ExactLookupResult {
-  resolved: boolean;
-  match: HardcoverImportFuzzyMatch | null;
-}
-
 // One budget for the whole index, not one per matching step: a preview scores every Hardcover book against the
 // same index, and a per-step budget lets short steps and cheap rows accumulate into a long unbroken block.
 class YieldBudget {
@@ -107,25 +102,40 @@ export class HardcoverImportFuzzyIndex {
   }
 
   async findMatch(title: string | null, authors: string[]): Promise<HardcoverImportFuzzyMatch | null> {
-    if (!title?.trim() || authors.length === 0) return null;
+    const matches = await this.scoreMatches(title, authors, 'unique');
+    return matches[0] ?? null;
+  }
+
+  /**
+   * Counting-only matcher: when several local copies tie (ebook/audiobook pairs, duplicate
+   * editions), return every acceptable candidate instead of refusing the match. Import/shelf
+   * matching still uses {@link findMatch}, which stays unresolved on ties.
+   */
+  async findCountingMatches(title: string | null, authors: string[]): Promise<HardcoverImportFuzzyMatch[]> {
+    return this.scoreMatches(title, authors, 'all');
+  }
+
+  private async scoreMatches(title: string | null, authors: string[], mode: 'unique' | 'all'): Promise<HardcoverImportFuzzyMatch[]> {
+    if (!title?.trim() || authors.length === 0) return [];
 
     const preparedTitle = prepareQueryText(normalizeTitle(title));
     const preparedAuthors = authors.map((author) => prepareQueryText(normalizeName(author))).filter((author) => author.normalized.length > 0);
-    if (!preparedTitle.normalized || preparedAuthors.length === 0) return null;
+    if (!preparedTitle.normalized || preparedAuthors.length === 0) return [];
 
-    const exact = this.findExactMatch(preparedTitle, preparedAuthors);
-    if (exact.resolved) return exact.match;
+    const exact = this.findExactMatches(preparedTitle, preparedAuthors);
+    if (exact.resolved) {
+      if (mode === 'unique' && exact.matches.length !== 1) return [];
+      return exact.matches;
+    }
 
     const titleCandidates = await this.findTitleCandidates(preparedTitle);
-    if (titleCandidates.size === 0) return null;
+    if (titleCandidates.size === 0) return [];
     const authorCandidates = await this.findAuthorCandidates(preparedAuthors);
-    if (authorCandidates.size === 0) return null;
+    if (authorCandidates.size === 0) return [];
 
     const candidateIndexes = await this.narrowCandidates(titleCandidates, authorCandidates, preparedTitle, preparedAuthors);
 
-    let best: HardcoverImportFuzzyMatch | null = null;
-    let secondConfidence: number | null = null;
-
+    const scored: HardcoverImportFuzzyMatch[] = [];
     for (let index = 0; index < candidateIndexes.length; index++) {
       if (this.yieldBudget.isExhausted()) await this.yieldBudget.yield();
 
@@ -134,41 +144,36 @@ export class HardcoverImportFuzzyIndex {
       const authorScore = scoreAuthors(preparedAuthors, indexedBook.authors);
       const confidence = Math.round((titleScore * 0.7 + authorScore * 0.3) * 100);
       if (titleScore < 0.8 || authorScore < 0.75 || confidence < TITLE_AUTHOR_ACCEPT_SCORE) continue;
-
-      if (!best || confidence > best.confidence) {
-        secondConfidence = best?.confidence ?? secondConfidence;
-        best = { book: indexedBook.book, confidence };
-      } else if (secondConfidence == null || confidence > secondConfidence) {
-        secondConfidence = confidence;
-      }
+      scored.push({ book: indexedBook.book, confidence });
     }
 
-    if (!best) return null;
-    if (secondConfidence != null && best.confidence - secondConfidence <= TITLE_AUTHOR_TIE_MARGIN) return null;
-    return best;
+    if (scored.length === 0) return [];
+    scored.sort((left, right) => right.confidence - left.confidence || left.book.bookId - right.book.bookId);
+    const bestConfidence = scored[0]!.confidence;
+    const tied = scored.filter((match) => bestConfidence - match.confidence <= TITLE_AUTHOR_TIE_MARGIN);
+    if (mode === 'unique' && tied.length !== 1) return [];
+    return mode === 'unique' ? tied.slice(0, 1) : tied;
   }
 
-  private findExactMatch(title: PreparedText, authors: PreparedText[]): ExactLookupResult {
-    const exactCandidate = findUniqueCandidate(
-      authors.map((author) => this.exactTitleAuthors.get(pairKey(title.normalized, author.normalized)) ?? []),
-    );
-    if (exactCandidate.resolved) {
+  private findExactMatches(title: PreparedText, authors: PreparedText[]): { resolved: boolean; matches: HardcoverImportFuzzyMatch[] } {
+    const exactIndexes = findAllCandidates(authors.map((author) => this.exactTitleAuthors.get(pairKey(title.normalized, author.normalized)) ?? []));
+    if (exactIndexes.length > 0) {
       return {
         resolved: true,
-        match: exactCandidate.bookIndex == null ? null : { book: this.books[exactCandidate.bookIndex]!.book, confidence: 100 },
+        matches: exactIndexes.map((bookIndex) => ({ book: this.books[bookIndex]!.book, confidence: 100 })),
       };
     }
 
-    const tokenSetCandidate = findUniqueCandidate(
+    const tokenSetIndexes = findAllCandidates(
       authors.map((author) => this.tokenSetTitleAuthors.get(pairKey(title.normalized, author.sortedTokenKey)) ?? []),
     );
-    if (tokenSetCandidate.resolved) {
+    if (tokenSetIndexes.length > 0) {
       return {
         resolved: true,
-        match: tokenSetCandidate.bookIndex == null ? null : { book: this.books[tokenSetCandidate.bookIndex]!.book, confidence: 99 },
+        matches: tokenSetIndexes.map((bookIndex) => ({ book: this.books[bookIndex]!.book, confidence: 99 })),
       };
     }
-    return { resolved: false, match: null };
+    return { resolved: false, matches: [] };
   }
 
   private async findTitleCandidates(title: PreparedQueryText): Promise<Set<number>> {
@@ -249,15 +254,12 @@ function pairKey(left: string, right: string): string {
   return `${left}\0${right}`;
 }
 
-function findUniqueCandidate(postingLists: number[][]): { resolved: boolean; bookIndex: number | null } {
-  let candidate: number | null = null;
+function findAllCandidates(postingLists: number[][]): number[] {
+  const indexes = new Set<number>();
   for (const postings of postingLists) {
-    for (const bookIndex of postings) {
-      if (candidate == null) candidate = bookIndex;
-      else if (candidate !== bookIndex) return { resolved: true, bookIndex: null };
-    }
+    for (const bookIndex of postings) indexes.add(bookIndex);
   }
-  return candidate == null ? { resolved: false, bookIndex: null } : { resolved: true, bookIndex: candidate };
+  return [...indexes].sort((left, right) => left - right);
 }
 
 async function addPostingsToSetYielding(result: Set<number>, map: Map<string, number[]>, keys: Iterable<string>, budget: YieldBudget): Promise<void> {

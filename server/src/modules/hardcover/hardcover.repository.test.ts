@@ -307,6 +307,36 @@ describe('HardcoverRepository', () => {
     expect(bookIdWhere).toHaveBeenCalledTimes(1);
   });
 
+  it('findCompletedHardcoverUserBookAttempts short-circuits when no libraries are accessible', async () => {
+    const { repo, db } = makeRepository();
+    db.select.mockClear();
+
+    await expect(repo.findCompletedHardcoverUserBookAttempts(7, [])).resolves.toEqual([]);
+
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('findCompletedHardcoverUserBookAttempts parses user-book stamps and ignores origin', async () => {
+    const { repo, db } = makeRepository();
+    const chain: Record<string, unknown> = {};
+    for (const method of ['from', 'innerJoin']) {
+      chain[method] = vi.fn().mockReturnValue(chain);
+    }
+    chain.where = vi.fn().mockResolvedValue([
+      { bookId: 42, externalId: 'user-book:1000' },
+      { bookId: 43, externalId: 'user-book:1000:book-43' },
+      { bookId: 44, externalId: '555' },
+      { bookId: 45, externalId: null },
+    ]);
+    db.select.mockReset();
+    db.select.mockReturnValue(chain);
+
+    await expect(repo.findCompletedHardcoverUserBookAttempts(7, [1, 2])).resolves.toEqual([
+      { bookId: 42, hardcoverUserBookId: 1000 },
+      { bookId: 43, hardcoverUserBookId: 1000 },
+    ]);
+  });
+
   it('findImportCandidateBooks short-circuits when no libraries are accessible', async () => {
     const { repo, db } = makeRepository();
     db.select.mockClear();

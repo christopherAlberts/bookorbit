@@ -86,6 +86,14 @@ describe('HardcoverImportFuzzyIndex', () => {
     await expect(index.findMatch('Dune', ['Frank Herbert'])).resolves.toBeNull();
   });
 
+  it('findCountingMatches returns every tied local copy instead of refusing', async () => {
+    const index = new HardcoverImportFuzzyIndex([localBook(1, 'Dune', ['Frank Herbert']), localBook(2, 'Dune', ['Frank Herbert'])]);
+
+    const matches = await index.findCountingMatches('Dune', ['Frank Herbert']);
+    expect(matches.map((match) => match.book.bookId).sort((a, b) => a - b)).toEqual([1, 2]);
+    expect(matches.every((match) => match.confidence === 100)).toBe(true);
+  });
+
   // An exact title and author hit is decided by lookup, without comparing it against the rest of the library.
   // That deliberately resolves near ties the pre-index scan refused to call, which surfaces the book for review
   // instead of silently dropping the row as unmatched. Nothing is imported without the user selecting the row.
