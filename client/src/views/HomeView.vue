@@ -52,6 +52,7 @@ import { useBookEvents } from '@/features/book/composables/useBookEvents'
 import { useBookMergeSync } from '@/features/book/composables/useBookMergeSync'
 import { useBookLinkSync } from '@/features/book/composables/useBookLinkSync'
 import { useBookNavigation } from '@/features/book/composables/useBookNavigation'
+import { useBookStatusListSync } from '@/features/book/composables/useBookStatusListSync'
 import { useLiveScanBooks } from '@/features/scanner/composables/useLiveScanBooks'
 import { useLibraryScan } from '@/features/scanner/composables/useLibraryScan'
 import { useFilterPanel } from '@/features/book/composables/useFilterPanel'
@@ -145,6 +146,7 @@ const {
   reshuffle,
   reset: resetBooks,
   updateBooks,
+  updateBook,
   contiguousPrefix,
   hasMorePrefix,
   loadMorePrefix,
@@ -653,6 +655,7 @@ const {
 })
 
 const { onBookMissing, onBookRestored, onBookMoved, onBookTransferred } = useBookEvents()
+useBookStatusListSync(books, updateBook)
 const TRANSFER_REFRESH_DEBOUNCE_MS = 300
 let transferRefreshTimer: ReturnType<typeof setTimeout> | null = null
 

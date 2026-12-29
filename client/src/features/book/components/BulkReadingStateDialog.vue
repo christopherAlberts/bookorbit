@@ -2,10 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import { X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
-import { READ_STATUSES, type ReadStatus } from '@bookorbit/types'
+import type { ReadStatus } from '@bookorbit/types'
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import type { BulkReadingStatePatch } from '@/features/book/composables/useBookStatus'
-import { readStatusLabel } from '@/features/book/lib/read-status-label'
+import { bulkStatusOptions } from '@/features/book/lib/status-picker-options'
 
 type DateMode = 'set' | 'clear'
 
@@ -20,7 +20,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const status = ref<ReadStatus>('read')
+const statusOptions = bulkStatusOptions()
+const statusKey = ref('read-in-app')
+const selectedOption = computed(() => statusOptions.find((option) => option.value === statusKey.value) ?? statusOptions[0]!)
+const status = computed<ReadStatus>(() => selectedOption.value.status)
 const startedAtEnabled = ref(false)
 const startedAtMode = ref<DateMode>('set')
 const startedAt = ref('')
@@ -54,7 +57,7 @@ const validationError = computed(() => {
 })
 
 function resetForm() {
-  status.value = 'read'
+  statusKey.value = 'read-in-app'
   startedAtEnabled.value = false
   startedAtMode.value = 'set'
   startedAt.value = ''
@@ -74,6 +77,7 @@ function handleOpenChange(open: boolean) {
 function handleConfirm() {
   if (validationError.value) return
   const patch: BulkReadingStatePatch = { status: status.value }
+  if (status.value === 'read' && selectedOption.value.elsewhere !== undefined) patch.elsewhere = selectedOption.value.elsewhere
   if (startedAtEnabled.value) patch.startedAt = startedAtMode.value === 'clear' ? null : startedAt.value
   if (finishedAtEnabled.value) patch.finishedAt = finishedAtMode.value === 'clear' ? null : finishedAt.value
   emit('confirm', patch)
@@ -117,10 +121,10 @@ watch(
             <label for="bulk-reading-status" class="text-sm font-medium text-foreground">{{ t('book.bulkReadingState.status') }}</label>
             <select
               id="bulk-reading-status"
-              v-model="status"
+              v-model="statusKey"
               class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <option v-for="option in READ_STATUSES" :key="option" :value="option">{{ readStatusLabel(option) }}</option>
+              <option v-for="option in statusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
           </div>
 

@@ -52,11 +52,12 @@ function selectionClauses(options: ScrollerSelectionOptions): SQL[] {
  * - completed attempt with origin in bookorbit/kobo/koreader/migration
  * - completed attempt with origin = 'manual' that is not a Hardcover status-pull ghost
  *
- * Hardcover import historically called `updateManual` after missing/empty per-read history, which
- * invented `origin = 'manual'` completed attempts with `finished_at` null, no `reading_sessions`,
- * and `hardcover_book_state.last_synced_status = 'read'`. Those ghosts are excluded here so live
- * libraries show app finishes only, without a DB backfill. Future imports seed `origin =
- * 'hardcover'` before `updateManual` so they never match the manual branch.
+ * "Read elsewhere" (origin `elsewhere`, leftover `hardcover`, and legacy status-pull ghosts) is
+ * excluded. Hardcover import historically called `updateManual` after missing/empty per-read
+ * history, which invented `origin = 'manual'` completed attempts with `finished_at` null, no
+ * `reading_sessions`, and `hardcover_book_state.last_synced_status = 'read'`. Those ghosts are
+ * excluded here so live libraries show app finishes only. Newer imports and the origin-elsewhere
+ * migration record them as `elsewhere` instead.
  *
  * The top Completed widget still uses `countCompletedBooksBreakdown` (every local `read`) plus
  * unmatched Hardcover Read.
@@ -89,6 +90,7 @@ function completedInBookOrbitPredicate(): SQL {
     )
   )`;
 
+  // origin=elsewhere / hardcover never match the branches above, so "Read elsewhere" stays off this shelf.
   const inAppManualMark = sql`(
     exists (
       select 1

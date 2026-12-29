@@ -573,7 +573,7 @@ describe('ReadingAttemptService', () => {
       startedOn: '2024-01-02',
       endedOn: null,
       outcome: 'completed',
-      origin: 'hardcover',
+      origin: 'elsewhere',
       externalProvider: 'hardcover',
       externalId: 'user-book:1000',
     });
@@ -641,6 +641,51 @@ describe('ReadingAttemptService', () => {
 
       expect(active).toMatchObject({ startedOn: '2026-11-01', endedOn: null, outcome: null });
       expect(fake.repo.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Read elsewhere', () => {
+    it('creates a completed elsewhere attempt without inventing today as the finish date', async () => {
+      const result = await service.applyManualStatus(1, 10, 'read', undefined, undefined, '2026-07-12', { elsewhere: true });
+
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.rows[0]).toMatchObject({ outcome: 'completed', endedOn: null, origin: 'elsewhere' });
+      expect(result).toMatchObject({ status: 'read', finishedAt: null, elsewhere: true });
+    });
+
+    it('switches an existing completed read between BookOrbit and elsewhere without a duplicate', async () => {
+      await service.applyManualStatus(1, 10, 'read', '2026-01-01', '2026-01-10', '2026-07-12', { elsewhere: false });
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.rows[0]).toMatchObject({ origin: 'manual', startedOn: '2026-01-01', endedOn: '2026-01-10' });
+
+      const elsewhere = await service.applyManualStatus(1, 10, 'read', undefined, undefined, '2026-07-12', { elsewhere: true });
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.rows[0]).toMatchObject({ origin: 'elsewhere', startedOn: '2026-01-01', endedOn: '2026-01-10' });
+      expect(elsewhere).toMatchObject({ status: 'read', startedAt: '2026-01-01', finishedAt: '2026-01-10', elsewhere: true });
+
+      const inApp = await service.applyManualStatus(1, 10, 'read', undefined, undefined, '2026-07-12', { elsewhere: false });
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.rows[0]).toMatchObject({ origin: 'manual', startedOn: '2026-01-01', endedOn: '2026-01-10' });
+      expect(inApp).toMatchObject({ status: 'read', elsewhere: false });
+    });
+
+    it('imports Hardcover completed reads as elsewhere', async () => {
+      await service.importExternalRead(1, 10, {
+        provider: 'hardcover',
+        externalId: '501',
+        startedOn: '2024-01-02',
+        endedOn: null,
+        outcome: 'completed',
+      });
+
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.rows[0]).toMatchObject({
+        origin: 'elsewhere',
+        outcome: 'completed',
+        endedOn: null,
+        externalProvider: 'hardcover',
+        externalId: '501',
+      });
     });
   });
 });

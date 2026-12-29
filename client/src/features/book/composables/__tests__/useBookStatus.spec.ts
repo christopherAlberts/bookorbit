@@ -2,15 +2,47 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(),
+  announceBookStatusChanged: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
+vi.mock('../useBookEvents', () => ({
+  announceBookStatusChanged: mocks.announceBookStatusChanged,
+  useBookEvents: () => ({}),
+}))
 
 import { ReadStatusUpdateError, useBookStatus } from '../useBookStatus'
 
 describe('useBookStatus', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('setStatus can mark Read elsewhere without inventing a finish date on the client', async () => {
+    ;(mocks.api as Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: 'read',
+        source: 'manual',
+        startedAt: null,
+        finishedAt: null,
+        updatedAt: '2026-07-12T00:00:00.000Z',
+        elsewhere: true,
+      }),
+    } as Response)
+
+    const { setStatus } = useBookStatus()
+    const payload = await setStatus(5, 'read', true)
+
+    expect(mocks.api).toHaveBeenCalledWith(
+      '/api/v1/books/5/status',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'read', elsewhere: true }),
+      }),
+    )
+    expect(payload.elsewhere).toBe(true)
+    expect(mocks.announceBookStatusChanged).toHaveBeenCalledWith({ bookId: 5, readStatus: payload })
   })
 
   it('setStatus sends a status patch and returns the server payload', async () => {

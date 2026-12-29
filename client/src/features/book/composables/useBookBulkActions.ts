@@ -87,12 +87,19 @@ function buildLocalReadStatus(patch: BulkReadingStatePatch, existing: UserBookSt
   const clearsLifecycle = patch.status === 'unread' || patch.status === 'want_to_read'
   const hasStartedAt = Object.prototype.hasOwnProperty.call(patch, 'startedAt')
   const hasFinishedAt = Object.prototype.hasOwnProperty.call(patch, 'finishedAt')
+  const elsewhere =
+    patch.status === 'read'
+      ? Object.prototype.hasOwnProperty.call(patch, 'elsewhere')
+        ? patch.elsewhere === true
+        : existing?.elsewhere === true
+      : false
   return {
     status: patch.status,
     source: 'manual',
     startedAt: clearsLifecycle ? null : hasStartedAt ? (patch.startedAt ?? null) : (existing?.startedAt ?? null),
     finishedAt: clearsLifecycle ? null : hasFinishedAt ? (patch.finishedAt ?? null) : (existing?.finishedAt ?? null),
     updatedAt: nowIso,
+    elsewhere,
   }
 }
 

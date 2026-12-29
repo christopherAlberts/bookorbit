@@ -7538,6 +7538,8 @@
       "onHold": "On Hold",
       "rereading": "Rereading",
       "read": "Finished",
+      "readInBookOrbit": "Read in BookOrbit",
+      "readElsewhere": "Read elsewhere",
       "skimmed": "Skimmed",
       "abandoned": "Abandoned"
     },

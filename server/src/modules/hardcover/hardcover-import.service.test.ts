@@ -908,7 +908,7 @@ describe('HardcoverImportService', () => {
 
     await expect(makeService().previewImport(user as never)).rejects.toBe('settings unavailable');
   });
-  it('passes completed outcome for Hardcover Read imports so missing finish dates stay origin=hardcover', async () => {
+  it('passes completed outcome for Hardcover Read imports so missing finish dates land as Read elsewhere', async () => {
     const attempts = {
       importExternalRead: vi.fn().mockResolvedValue(undefined),
       coalesceChanges: (operation: () => Promise<unknown>) => operation(),

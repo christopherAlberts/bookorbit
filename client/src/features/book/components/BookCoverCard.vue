@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { BookCard, BookFileRef, ConcreteBookMediaKind, CoverAspectRatio } from '@bookorbit/types'
-import { getBookMediaKind, getBookMediaProfile, isAudioFormat, READER_OPENABLE_FORMATS, READ_STATUSES } from '@bookorbit/types'
+import { getBookMediaKind, getBookMediaProfile, isAudioFormat, READER_OPENABLE_FORMATS } from '@bookorbit/types'
 import BookCardFormatBadges from './BookCardFormatBadges.vue'
 import BookCardHoverPanel, { type CardDockAction } from './BookCardHoverPanel.vue'
 import BookCardLabel from './BookCardLabel.vue'
@@ -10,7 +10,7 @@ import { useOfflineAudiobooks } from '@/features/reader/audiobook/offline/useOff
 import { bookFormatEntries, fileFormatKey, formatKeyName } from '../lib/book-formats'
 import { cardMediaView } from '../lib/card-media'
 import { cardEditionCount } from '../lib/book-editions'
-import { readStatusLabel } from '../lib/read-status-label'
+import { isStatusPickerSelected, statusPickerLabel, statusPickerOptions, type StatusPickerOption } from '../lib/status-picker-options'
 import { formatNumber, formatPercent } from '@/i18n/formatters'
 import { computed, inject, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
@@ -513,10 +513,13 @@ function handleExportAll() {
 const { setStatus } = useBookStatus()
 
 const localReadStatus = ref<ReadStatus | null>(props.book.readStatus?.status ?? null)
+const localElsewhere = ref(props.book.readStatus?.elsewhere === true)
+const statusOptions = statusPickerOptions()
 watch(
-  () => props.book.readStatus?.status,
-  (val) => {
-    localReadStatus.value = val ?? null
+  () => props.book.readStatus,
+  (value) => {
+    localReadStatus.value = value?.status ?? null
+    localElsewhere.value = value?.elsewhere === true
   },
 )
 const isCompleted = computed(() => localReadStatus.value === 'read')
@@ -531,13 +534,27 @@ const showReadBadge = computed(
     !props.selectionMode,
 )
 
-async function handleSetStatus(status: ReadStatus) {
-  const prev = localReadStatus.value
-  localReadStatus.value = status
+function isStatusOptionSelected(option: StatusPickerOption) {
+  return isStatusPickerSelected(option, {
+    status: localReadStatus.value ?? 'unread',
+    source: 'manual',
+    startedAt: null,
+    finishedAt: null,
+    updatedAt: '',
+    elsewhere: localElsewhere.value,
+  })
+}
+
+async function handleSetStatus(option: StatusPickerOption) {
+  const prevStatus = localReadStatus.value
+  const prevElsewhere = localElsewhere.value
+  localReadStatus.value = option.status
+  localElsewhere.value = option.kind === 'read' ? option.elsewhere : false
   try {
-    await setStatus(props.book.id, status)
+    await setStatus(props.book.id, option.status, option.kind === 'read' ? option.elsewhere : undefined)
   } catch {
-    localReadStatus.value = prev
+    localReadStatus.value = prevStatus
+    localElsewhere.value = prevElsewhere
   }
 }
 
@@ -886,10 +903,10 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
                       {{ t('book.actions.setStatus') }}
                     </DropdownMenuSubTrigger>
                     <DropdownMenuSubContent>
-                      <DropdownMenuItem v-for="status in READ_STATUSES" :key="status" @click="handleSetStatus(status)">
-                        <component :is="STATUS_ICONS[status]" class="size-4 mr-2" :class="STATUS_COLORS[status]" />
-                        {{ readStatusLabel(status) }}
-                        <Check v-if="localReadStatus === status" class="size-3 ml-auto text-primary" />
+                      <DropdownMenuItem v-for="option in statusOptions" :key="option.key" @click="handleSetStatus(option)">
+                        <component :is="STATUS_ICONS[option.status]" class="size-4 mr-2" :class="STATUS_COLORS[option.status]" />
+                        {{ statusPickerLabel(option) }}
+                        <Check v-if="isStatusOptionSelected(option)" class="size-3 ml-auto text-primary" />
                       </DropdownMenuItem>
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
@@ -1043,10 +1060,10 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
                 {{ t('book.actions.setStatus') }}
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
-                <DropdownMenuItem v-for="status in READ_STATUSES" :key="status" @click="handleSetStatus(status)">
-                  <component :is="STATUS_ICONS[status]" class="size-4 mr-2" :class="STATUS_COLORS[status]" />
-                  {{ readStatusLabel(status) }}
-                  <Check v-if="localReadStatus === status" class="size-3 ml-auto text-primary" />
+                <DropdownMenuItem v-for="option in statusOptions" :key="option.key" @click="handleSetStatus(option)">
+                  <component :is="STATUS_ICONS[option.status]" class="size-4 mr-2" :class="STATUS_COLORS[option.status]" />
+                  {{ statusPickerLabel(option) }}
+                  <Check v-if="isStatusOptionSelected(option)" class="size-3 ml-auto text-primary" />
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>

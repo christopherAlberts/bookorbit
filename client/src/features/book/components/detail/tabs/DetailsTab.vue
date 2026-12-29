@@ -37,19 +37,17 @@ import { createBookProviderLinks, createExternalProviderLinks } from '@/features
 import { useMetadataProviderLabels } from '@/features/book/composables/useMetadataProviderLabels'
 import { faceMedium } from '@/features/book/lib/cover-slots'
 import { readingDateToDateKey } from '@/features/book/lib/reading-date'
-import { readStatusLabel } from '@/features/book/lib/read-status-label'
+import {
+  currentReadStatusLabel,
+  isStatusPickerSelected,
+  statusPickerLabel,
+  statusPickerOptions,
+  type StatusPickerOption,
+} from '@/features/book/lib/status-picker-options'
 import { getProviderColor, providerShortLabel } from '@/lib/provider-colors'
 import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 import { useBookCoverAspectRatio } from '@/features/book/composables/useBookCoverAspectRatio'
-import {
-  FORMAT_TO_GROUP,
-  getPrimaryBookFile,
-  Permission,
-  READER_OPENABLE_FORMATS,
-  READ_STATUSES,
-  isComicFormat,
-  showsFirstPublished,
-} from '@bookorbit/types'
+import { FORMAT_TO_GROUP, getPrimaryBookFile, Permission, READER_OPENABLE_FORMATS, isComicFormat, showsFirstPublished } from '@bookorbit/types'
 import type {
   BookDetail,
   BookDetailReadAloudSyncDeferral,
@@ -736,7 +734,19 @@ const addedDateInput = ref<HTMLInputElement | null>(null)
 const addedDateEditButton = ref<HTMLButtonElement | null>(null)
 
 const localReadStatus = ref<ReadStatus | null>(props.book.readStatus?.status ?? null)
+const localElsewhere = ref(props.book.readStatus?.elsewhere === true)
+const statusOptions = statusPickerOptions()
 const isCompleted = computed(() => localReadStatus.value === 'read')
+const localStatusLabel = computed(() =>
+  currentReadStatusLabel({
+    status: localReadStatus.value ?? 'unread',
+    source: 'manual',
+    startedAt: null,
+    finishedAt: null,
+    updatedAt: '',
+    elsewhere: localElsewhere.value,
+  }),
+)
 const savedReadingDates = ref<{ startedAt: string; finishedAt: string }>({
   startedAt: readingDateToDateKey(props.book.readStatus?.startedAt, userTimeZone.value),
   finishedAt: readingDateToDateKey(props.book.readStatus?.finishedAt, userTimeZone.value),
@@ -833,6 +843,7 @@ function formatDisplayDate(dateKey: string): string {
 
 function applyReadStatusUpdate(updatedReadStatus: UserBookStatus) {
   localReadStatus.value = updatedReadStatus.status
+  localElsewhere.value = updatedReadStatus.elsewhere === true
   const normalizedDates = normalizeReadStatusDates(updatedReadStatus)
   savedReadingDates.value = normalizedDates
   emit('saved', { ...props.book, readStatus: updatedReadStatus })
@@ -842,6 +853,7 @@ watch(
   () => props.book.readStatus,
   (value) => {
     localReadStatus.value = value?.status ?? null
+    localElsewhere.value = value?.elsewhere === true
     savedReadingDates.value = normalizeReadStatusDates(value)
   },
   { immediate: true },
@@ -852,15 +864,29 @@ function refreshEditionProgress() {
   if (editions.value.length > 1) emit('refetch')
 }
 
-async function handleSetReadStatus(status: ReadStatus) {
-  const prev = localReadStatus.value
-  localReadStatus.value = status
+function isStatusOptionSelected(option: StatusPickerOption) {
+  return isStatusPickerSelected(option, {
+    status: localReadStatus.value ?? 'unread',
+    source: 'manual',
+    startedAt: null,
+    finishedAt: null,
+    updatedAt: '',
+    elsewhere: localElsewhere.value,
+  })
+}
+
+async function handleSetReadStatus(option: StatusPickerOption) {
+  const prevStatus = localReadStatus.value
+  const prevElsewhere = localElsewhere.value
+  localReadStatus.value = option.status
+  localElsewhere.value = option.kind === 'read' ? option.elsewhere : false
   try {
-    const updatedReadStatus = await setStatus(props.book.id, status)
+    const updatedReadStatus = await setStatus(props.book.id, option.status, option.kind === 'read' ? option.elsewhere : undefined)
     applyReadStatusUpdate(updatedReadStatus)
     refreshEditionProgress()
   } catch {
-    localReadStatus.value = prev
+    localReadStatus.value = prevStatus
+    localElsewhere.value = prevElsewhere
   }
 }
 
@@ -1578,15 +1604,15 @@ watch(
               <DropdownMenuTrigger as-child>
                 <button class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
                   <component :is="STATUS_ICONS[localReadStatus ?? 'unread']" class="size-3.5" :class="STATUS_COLORS[localReadStatus ?? 'unread']" />
-                  {{ readStatusLabel(localReadStatus ?? 'unread') }}
+                  {{ localStatusLabel }}
                   <ChevronDown class="size-3 opacity-60" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
-                <DropdownMenuItem v-for="status in READ_STATUSES" :key="status" @click="handleSetReadStatus(status)">
-                  <component :is="STATUS_ICONS[status]" class="mr-2 size-4" :class="STATUS_COLORS[status]" />
-                  {{ readStatusLabel(status) }}
-                  <Check v-if="localReadStatus === status" class="ml-auto size-3 text-primary" />
+                <DropdownMenuItem v-for="option in statusOptions" :key="option.key" @click="handleSetReadStatus(option)">
+                  <component :is="STATUS_ICONS[option.status]" class="mr-2 size-4" :class="STATUS_COLORS[option.status]" />
+                  {{ statusPickerLabel(option) }}
+                  <Check v-if="isStatusOptionSelected(option)" class="ml-auto size-3 text-primary" />
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1886,15 +1912,15 @@ watch(
             <DropdownMenuTrigger as-child>
               <button class="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors">
                 <component :is="STATUS_ICONS[localReadStatus ?? 'unread']" class="size-3.5" :class="STATUS_COLORS[localReadStatus ?? 'unread']" />
-                {{ readStatusLabel(localReadStatus ?? 'unread') }}
+                {{ localStatusLabel }}
                 <ChevronDown class="size-3 opacity-60" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuItem v-for="status in READ_STATUSES" :key="status" @click="handleSetReadStatus(status)">
-                <component :is="STATUS_ICONS[status]" class="size-4 mr-2" :class="STATUS_COLORS[status]" />
-                {{ readStatusLabel(status) }}
-                <Check v-if="localReadStatus === status" class="size-3 ml-auto text-primary" />
+              <DropdownMenuItem v-for="option in statusOptions" :key="option.key" @click="handleSetReadStatus(option)">
+                <component :is="STATUS_ICONS[option.status]" class="size-4 mr-2" :class="STATUS_COLORS[option.status]" />
+                {{ statusPickerLabel(option) }}
+                <Check v-if="isStatusOptionSelected(option)" class="size-3 ml-auto text-primary" />
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
