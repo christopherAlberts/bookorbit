@@ -16,6 +16,7 @@ import { sortFieldLabel } from '@/features/book/lib/filter-labels'
 import { useBookLinkSync } from './useBookLinkSync'
 import { useBookMergeSync } from './useBookMergeSync'
 import { useBookNavigation } from './useBookNavigation'
+import { useBookStatusListSync } from './useBookStatusListSync'
 import { useBookTableShell } from './useBookTableShell'
 import { useBookViewContext } from './useBookViewContext'
 import { useBookViewWindow } from './useBookViewWindow'
@@ -108,11 +109,24 @@ export function useBookListPage<Id extends ViewScopeId = number>(options: BookLi
     ...(options.enabled ? { enabled: options.enabled } : {}),
     ...(options.initialSort ? { defaultSort: options.initialSort } : {}),
   })
-  const { booksProxy: books, slots, total, workTotal, loading, filter, sort: tableSort, loadMorePrefix, hasMorePrefix, registerScroller } = viewWindow
+  const {
+    booksProxy: books,
+    slots,
+    total,
+    workTotal,
+    loading,
+    filter,
+    sort: tableSort,
+    loadMorePrefix,
+    hasMorePrefix,
+    registerScroller,
+    updateBook,
+  } = viewWindow
 
   const { setBookContext } = useBookNavigation()
   useScrollRestoreOnActivate(mainRef)
   useBookViewContext(slots, total, loadMorePrefix)
+  useBookStatusListSync(books, updateBook)
 
   const coverAspectRatio = computed<CoverAspectRatio>(() => options.coverAspectRatio?.value ?? DEFAULT_COVER_ASPECT_RATIO)
   // A square shelf reads as an audiobook shelf, so a book that also has an ebook still shows its audiobook.

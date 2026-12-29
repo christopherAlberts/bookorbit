@@ -19,6 +19,7 @@ export type AttemptMutation = {
   startedOn?: string | null;
   endedOn?: string | null;
   outcome?: ReadingAttemptOutcome | null;
+  origin?: ReadingAttemptOrigin;
 };
 
 export type AttemptProjection = {

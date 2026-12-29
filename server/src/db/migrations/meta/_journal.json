@@ -1303,6 +1303,20 @@
       "when": 1797924391151,
       "tag": "0185_add_audiobook_listening_history",
       "breakpoints": true
+    },
+    {
+      "idx": 186,
+      "version": "7",
+      "when": 1798554783753,
+      "tag": "0186_add-reading-attempt-origin-elsewhere",
+      "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "7",
+      "when": 1798559000000,
+      "tag": "0187_restore-hardcover-import-origins",
+      "breakpoints": true
     }
   ]
 }

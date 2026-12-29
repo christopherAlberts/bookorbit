@@ -90,23 +90,24 @@ describe('DashboardRepository', () => {
     expect(listChain.innerJoin).toHaveBeenCalledTimes(1);
     expect(listChain.innerJoin.mock.calls[0]?.[0]).toBe(userBookStatus);
     expect(joinValues).toEqual(expect.arrayContaining([55]));
-    expect(whereQuery.params).toEqual(expect.arrayContaining([9, 3, 'present', 'read', 'auto']));
-    // Auto progress finishes and BookOrbit/device attempts are included. Hardcover status-pull
-    // ghosts (manual origin + null finished_at + no sessions + hardcover last_synced read) and
-    // origin=hardcover attempts are excluded.
+    expect(whereQuery.params).toEqual(expect.arrayContaining([9, 3, 'present', 'read']));
+    // Latest completed attempt must be an in-app origin. source=auto alone is not enough, so
+    // switching an auto finish to Read elsewhere drops the book; switching a ghost to BookOrbit
+    // (origin=manual) includes it. Hardcover/elsewhere latest origins stay off the shelf.
     expect(whereSql).toContain('"user_book_status"."status" = $');
-    expect(whereSql).toContain('"user_book_status"."source" = $');
+    expect(whereSql).not.toContain('"user_book_status"."source" = $');
     expect(whereSql).toMatch(/exists \( select 1 from "reading_attempts"/);
     expect(whereSql).toContain(`"reading_attempts"."outcome" = 'completed'`);
-    expect(whereSql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
-    expect(whereSql).toContain(`"reading_attempts"."origin" = 'manual'`);
-    expect(whereSql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
-    expect(whereSql).toMatch(/not exists \( select 1 from "reading_sessions"/);
+    expect(whereSql).toContain(
+      `"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration', 'manual')`,
+    );
+    expect(whereSql).toContain('order by coalesce(latest.ended_on, latest.started_on) desc nulls last, latest.id desc');
+    expect(whereSql).not.toContain('"hardcover_book_state"');
     expect(listChain.orderBy).toHaveBeenCalledTimes(1);
     expect(listChain.limit).toHaveBeenCalledWith(8);
   });
 
-  it('counts Completed in BookOrbit shelf books with the app-local completion filter', async () => {
+  it('counts Completed in BookOrbit shelf books with the latest in-app attempt filter', async () => {
     const countChain = makeLimitChain([{ value: 2 }]);
     countChain.where.mockResolvedValue([{ value: 2 }]);
     const db = { select: vi.fn().mockReturnValue(countChain) };
@@ -118,10 +119,13 @@ describe('DashboardRepository', () => {
     expect(collectValues(countChain.innerJoin.mock.calls[0]?.[1])).toEqual(expect.arrayContaining([11]));
     const whereSql = compileSql(countChain.where.mock.calls[0]?.[0]);
     const whereQuery = new PgDialect().sqlToQuery(countChain.where.mock.calls[0]?.[0] as SQL);
-    expect(whereQuery.params).toEqual(expect.arrayContaining([2, 'present', 'read', 'auto']));
+    expect(whereQuery.params).toEqual(expect.arrayContaining([2, 'present', 'read']));
     expect(whereSql).toMatch(/exists \( select 1 from "reading_attempts"/);
-    expect(whereSql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
-    expect(whereSql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
+    expect(whereSql).toContain(
+      `"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration', 'manual')`,
+    );
+    expect(whereSql).toContain('order by coalesce(latest.ended_on, latest.started_on) desc nulls last, latest.id desc');
+    expect(whereSql).not.toContain('"user_book_status"."source"');
     expect(readingAttempts).toBeTruthy();
   });
 
@@ -131,6 +135,61 @@ describe('DashboardRepository', () => {
 
     await expect(repo.countCompletedBooksBreakdown([], 11)).resolves.toEqual({ total: 0, listenedCount: 0, completedWorkBookIds: [] });
     expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('groups Completed works by Hardcover user-book stamps regardless of attempt origin', async () => {
+    const { repo, queries } = (() => {
+      const db = drizzle.mock({ schema });
+      const queries: { sql: string; params: unknown[] }[] = [];
+      vi.spyOn((db as unknown as { session: { prepareQuery: (...args: unknown[]) => unknown } }).session, 'prepareQuery').mockImplementation(
+        (query: unknown) => {
+          const { sql, params } = query as { sql: string; params: unknown[] };
+          queries.push({ sql: sql.replaceAll(/\s+/g, ' '), params });
+          const prepared = { setToken: () => prepared, execute: () => Promise.resolve([]) };
+          return prepared;
+        },
+      );
+      return { repo: new DashboardRepository(db as never), queries };
+    })();
+
+    await (
+      repo as unknown as { findCompletedCountHardcoverAttempts: (userId: number, libraryIds: number[]) => Promise<unknown> }
+    ).findCompletedCountHardcoverAttempts(11, [2]);
+
+    const { sql, params } = queries[0]!;
+    expect(sql).toContain('"reading_attempts"."external_provider" = $');
+    expect(sql).toContain('"reading_attempts"."outcome" = $');
+    expect(params).toEqual(expect.arrayContaining(['hardcover', 'completed']));
+    expect(sql).not.toContain('"reading_attempts"."origin"');
+  });
+
+  it('treats picker elsewhere as genuine evidence but keeps Hardcover-imported attempts non-genuine', async () => {
+    const { repo, queries } = (() => {
+      const db = drizzle.mock({ schema });
+      const queries: { sql: string; params: unknown[] }[] = [];
+      vi.spyOn((db as unknown as { session: { prepareQuery: (...args: unknown[]) => unknown } }).session, 'prepareQuery').mockImplementation(
+        (query: unknown) => {
+          const { sql, params } = query as { sql: string; params: unknown[] };
+          queries.push({ sql: sql.replaceAll(/\s+/g, ' '), params });
+          const prepared = { setToken: () => prepared, execute: () => Promise.resolve([]) };
+          return prepared;
+        },
+      );
+      return { repo: new DashboardRepository(db as never), queries };
+    })();
+
+    await (repo as unknown as { findCompletedCountLocalBooks: (bookIds: number[], userId: number) => Promise<unknown> }).findCompletedCountLocalBooks(
+      [10],
+      11,
+    );
+
+    const { sql } = queries[0]!;
+    expect(sql).toContain(`"reading_attempts"."origin" in ('manual', 'elsewhere')`);
+    expect(sql).toContain(
+      `("reading_attempts"."external_provider" is null or "reading_attempts"."external_provider" <> 'hardcover')`,
+    );
+    expect(sql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
+    expect(sql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
   });
 
   it('returns a zero completed breakdown when no local read rows exist', async () => {

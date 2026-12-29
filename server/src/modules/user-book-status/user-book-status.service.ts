@@ -3,6 +3,7 @@ import type { ReadStatus, UserBookStatus } from '@bookorbit/types';
 import { UserBookStatusRepository } from './user-book-status.repository';
 import type { UserBookStatusRow } from '../../db/schema';
 import { isReadStatus, isReadStatusSource } from './user-book-status.constants';
+import { attemptIsElsewhere } from './reading-elsewhere';
 import { AchievementEventsService, ACHIEVEMENT_EVENT_BOOK_STATUS_CHANGED } from '../achievement/achievement-events.service';
 import { KoboStatusProjectionRepository } from './kobo-status-projection.repository';
 import { ReadingAttemptService } from './reading-attempt.service';
@@ -19,6 +20,7 @@ type ManualStatusPatch = {
   status?: ReadStatus;
   startedAt?: Date | null;
   finishedAt?: Date | null;
+  elsewhere?: boolean;
 };
 
 export type AutoReadingActivity = {
@@ -77,6 +79,7 @@ export class UserBookStatusService {
       const nextStatus = patch.status ?? existing?.status ?? 'unread';
       const timeZone = resolvedTimeZone ?? (await this.repo.findUserTimeZone(userId));
       const today = toDateKeyInTimeZone(now, timeZone);
+      const hasElsewhere = Object.prototype.hasOwnProperty.call(patch, 'elsewhere');
       const updated = await this.attempts.applyManualStatus(
         userId,
         bookId,
@@ -84,7 +87,10 @@ export class UserBookStatusService {
         hasStartedAt ? (dateKeys?.startedOn ?? (patch.startedAt ? toDateKeyInTimeZone(patch.startedAt, timeZone) : null)) : undefined,
         hasFinishedAt ? (dateKeys?.endedOn ?? (patch.finishedAt ? toDateKeyInTimeZone(patch.finishedAt, timeZone) : null)) : undefined,
         today,
-        { statusWasExplicit: hasStatus },
+        {
+          statusWasExplicit: hasStatus,
+          ...(hasElsewhere ? { elsewhere: patch.elsewhere === true } : {}),
+        },
       );
       const previousStatus = existing?.status ?? null;
       const statusChanged = updated.status !== (previousStatus ?? 'unread');
@@ -163,7 +169,7 @@ export class UserBookStatusService {
     userId: number,
     bookIds: number[],
     status: ReadStatus,
-    datePatch: Pick<ManualStatusPatch, 'startedAt' | 'finishedAt'> = {},
+    datePatch: Pick<ManualStatusPatch, 'startedAt' | 'finishedAt' | 'elsewhere'> = {},
     dateKeys: { startedOn?: string | null; endedOn?: string | null } = {},
     resolvedTimeZone?: string,
   ): Promise<void> {
@@ -329,19 +335,23 @@ export class UserBookStatusService {
 
   async findOne(userId: number, bookId: number): Promise<UserBookStatus | null> {
     const row = await this.repo.findOne(userId, bookId);
-    return row ? this.toDto(row) : null;
+    if (!row) return null;
+    const origins = row.status === 'read' ? await this.repo.findLatestCompletedOrigins(userId, [bookId]) : new Map();
+    return this.toDto(row, attemptIsElsewhere(origins.get(bookId)));
   }
 
   async findByBookIds(userId: number, bookIds: number[]): Promise<Map<number, UserBookStatus>> {
     const rows = await this.repo.findByBookIds(userId, bookIds);
+    const readIds = rows.filter((row) => row.status === 'read').map((row) => row.bookId);
+    const origins = await this.repo.findLatestCompletedOrigins(userId, readIds);
     const map = new Map<number, UserBookStatus>();
     for (const row of rows) {
-      map.set(row.bookId, this.toDto(row));
+      map.set(row.bookId, this.toDto(row, attemptIsElsewhere(origins.get(row.bookId))));
     }
     return map;
   }
 
-  private toDto(row: UserBookStatusRow): UserBookStatus {
+  private toDto(row: UserBookStatusRow, elsewhere = false): UserBookStatus {
     const status = this.toReadStatus(row.status);
     const source = this.toReadStatusSource(row.source);
 
@@ -351,6 +361,7 @@ export class UserBookStatusService {
       startedAt: row.startedAt?.toISOString() ?? null,
       finishedAt: row.finishedAt?.toISOString() ?? null,
       updatedAt: row.updatedAt.toISOString(),
+      elsewhere: status === 'read' ? elsewhere : false,
     };
   }
 

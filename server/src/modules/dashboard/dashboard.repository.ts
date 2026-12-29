@@ -50,64 +50,37 @@ function selectionClauses(options: ScrollerSelectionOptions): SQL[] {
 }
 
 /**
- * Shelf criterion for "Completed in BookOrbit": local `read` rows finished in this app.
+ * Shelf criterion for "Completed in BookOrbit": local `read` rows whose latest completed
+ * attempt is an in-app finish (`bookorbit` / device / `migration` / explicit `manual`).
  *
- * Include when any of:
- * - `source = 'auto'` (progress finish; live books 585/586)
- * - completed attempt with origin in bookorbit/kobo/koreader/migration
- * - completed attempt with origin = 'manual' that is not a Hardcover status-pull ghost
- *
- * Hardcover import historically called `updateManual` after missing/empty per-read history, which
- * invented `origin = 'manual'` completed attempts with `finished_at` null, no `reading_sessions`,
- * and `hardcover_book_state.last_synced_status = 'read'`. Those ghosts are excluded here so live
- * libraries show app finishes only, without a DB backfill. Future imports seed `origin =
- * 'hardcover'` before `updateManual` so they never match the manual branch.
+ * One shared rule keeps the shelf aligned with the status picker label:
+ * - switching an auto/device finish to Read elsewhere rewrites the latest origin and drops it
+ * - switching a legacy ghost (migrated to `elsewhere`) to Read in BookOrbit sets `manual` and includes it
+ * - leftover `hardcover` imports and picker `elsewhere` stay off the shelf
  *
  * The top Completed widget uses `countCompletedBooksBreakdown` (distinct local works) plus
- * unmatched Hardcover Read works.
+ * unmatched Hardcover Read works, and must stay stable across those origin switches.
  */
 function completedInBookOrbitPredicate(): SQL {
-  const appOrDeviceAttempt = sql`exists (
+  return sql`exists (
     select 1
     from ${readingAttempts}
     where ${readingAttempts.userId} = ${userBookStatus.userId}
       and ${readingAttempts.bookId} = ${userBookStatus.bookId}
       and ${readingAttempts.outcome} = 'completed'
       and ${readingAttempts.deletedAt} is null
-      and ${readingAttempts.origin} in ('bookorbit', 'kobo', 'koreader', 'migration')
+      and ${readingAttempts.origin} in ('bookorbit', 'kobo', 'koreader', 'migration', 'manual')
+      and ${readingAttempts.id} = (
+        select latest.id
+        from ${readingAttempts} as latest
+        where latest.user_id = ${userBookStatus.userId}
+          and latest.book_id = ${userBookStatus.bookId}
+          and latest.outcome = 'completed'
+          and latest.deleted_at is null
+        order by coalesce(latest.ended_on, latest.started_on) desc nulls last, latest.id desc
+        limit 1
+      )
   )`;
-
-  const hardcoverStatusPullGhost = sql`(
-    ${userBookStatus.finishedAt} is null
-    and exists (
-      select 1
-      from ${hardcoverBookState}
-      where ${hardcoverBookState.userId} = ${userBookStatus.userId}
-        and ${hardcoverBookState.bookId} = ${userBookStatus.bookId}
-        and ${hardcoverBookState.lastSyncedStatus} = 'read'
-    )
-    and not exists (
-      select 1
-      from ${readingSessions}
-      where ${readingSessions.userId} = ${userBookStatus.userId}
-        and ${readingSessions.bookId} = ${userBookStatus.bookId}
-    )
-  )`;
-
-  const inAppManualMark = sql`(
-    exists (
-      select 1
-      from ${readingAttempts}
-      where ${readingAttempts.userId} = ${userBookStatus.userId}
-        and ${readingAttempts.bookId} = ${userBookStatus.bookId}
-        and ${readingAttempts.outcome} = 'completed'
-        and ${readingAttempts.deletedAt} is null
-        and ${readingAttempts.origin} = 'manual'
-    )
-    and not ${hardcoverStatusPullGhost}
-  )`;
-
-  return or(eq(userBookStatus.source, 'auto'), appOrDeviceAttempt, inAppManualMark)!;
 }
 
 @Injectable()
@@ -410,14 +383,20 @@ export class DashboardRepository {
         and ${readingAttempts.origin} in ('bookorbit', 'kobo', 'koreader', 'migration')
     )`;
 
-    const hasGenuineManualCompletion = sql<boolean>`(
+    // manual + picker elsewhere share this gate so switching Read in BookOrbit ↔ Read elsewhere
+    // does not flip genuine evidence (and therefore the Completed total / listened bucket).
+    // Hardcover-imported rows (external_provider='hardcover', including any draft rewrite to
+    // origin=elsewhere) stay non-genuine so mixed ebook/audiobook listened bucketing matches PR #26.
+    // Status-pull ghosts stay non-genuine via the finished_at / hardcover / sessions carve-out.
+    const hasGenuineManualOrElsewhereCompletion = sql<boolean>`(
       exists (
         select 1 from ${readingAttempts}
         where ${readingAttempts.userId} = ${userId}
           and ${readingAttempts.bookId} = ${books.id}
           and ${readingAttempts.outcome} = 'completed'
           and ${readingAttempts.deletedAt} is null
-          and ${readingAttempts.origin} = 'manual'
+          and ${readingAttempts.origin} in ('manual', 'elsewhere')
+          and (${readingAttempts.externalProvider} is null or ${readingAttempts.externalProvider} <> 'hardcover')
       )
       and not (
         ${userBookStatus.finishedAt} is null
@@ -449,7 +428,7 @@ export class DashboardRepository {
         authorsCsv: sql<string>`coalesce(string_agg(${authors.name}, '||' order by ${bookAuthors.displayOrder}, ${bookAuthors.authorId}), '')`,
         hasReadingSessions,
         hasAppOrDeviceCompletedAttempt,
-        hasGenuineManualCompletion,
+        hasGenuineManualOrElsewhereCompletion,
       })
       .from(books)
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
@@ -486,7 +465,7 @@ export class DashboardRepository {
         row.source === 'auto' ||
         Boolean(row.hasReadingSessions) ||
         Boolean(row.hasAppOrDeviceCompletedAttempt) ||
-        Boolean(row.hasGenuineManualCompletion),
+        Boolean(row.hasGenuineManualOrElsewhereCompletion),
     }));
   }
 
@@ -507,6 +486,9 @@ export class DashboardRepository {
 
   private async findCompletedCountHardcoverAttempts(userId: number, accessibleLibraryIds: number[]): Promise<CompletedCountHardcoverAttempt[]> {
     if (accessibleLibraryIds.length === 0) return [];
+    // Key off external_provider + user-book stamps, not origin: imports stay origin=hardcover,
+    // and switching Read elsewhere ↔ BookOrbit may leave origin=manual/elsewhere while keeping
+    // the same external_id for work grouping.
     const rows = await this.db
       .select({
         bookId: readingAttempts.bookId,
@@ -517,7 +499,6 @@ export class DashboardRepository {
       .where(
         and(
           eq(readingAttempts.userId, userId),
-          eq(readingAttempts.origin, 'hardcover'),
           eq(readingAttempts.externalProvider, 'hardcover'),
           eq(readingAttempts.outcome, 'completed'),
           isNull(readingAttempts.deletedAt),

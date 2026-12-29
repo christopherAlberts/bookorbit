@@ -2945,12 +2945,13 @@ export class BookService {
     const hasStatus = dto.status !== undefined;
     const hasStartedAt = dto.startedAt !== undefined;
     const hasFinishedAt = dto.finishedAt !== undefined;
-    if (!hasStatus && !hasStartedAt && !hasFinishedAt) {
-      throw new BadRequestException('At least one of status, startedAt, or finishedAt is required');
+    const hasElsewhere = dto.elsewhere !== undefined;
+    if (!hasStatus && !hasStartedAt && !hasFinishedAt && !hasElsewhere) {
+      throw new BadRequestException('At least one of status, startedAt, finishedAt, or elsewhere is required');
     }
 
     const timeZone = this.resolveUserTimeZone(user);
-    const patch: { status?: ReadStatus; startedAt?: Date | null; finishedAt?: Date | null } = {};
+    const patch: { status?: ReadStatus; startedAt?: Date | null; finishedAt?: Date | null; elsewhere?: boolean } = {};
 
     let startedKey: string | null | undefined;
     if (hasStartedAt) {
@@ -2979,10 +2980,14 @@ export class BookService {
     if (hasStatus && dto.status !== undefined) {
       patch.status = dto.status;
     }
+    if (hasElsewhere) {
+      patch.elsewhere = dto.elsewhere === true;
+      if (patch.status === undefined) patch.status = 'read';
+    }
 
     const dateKeys = {
-      ...(startedKey ? { startedOn: startedKey } : {}),
-      ...(finishedKey ? { endedOn: finishedKey } : {}),
+      ...(startedKey !== undefined ? { startedOn: startedKey } : {}),
+      ...(finishedKey !== undefined ? { endedOn: finishedKey } : {}),
     };
     const updated =
       Object.keys(dateKeys).length > 0
@@ -3050,16 +3055,23 @@ export class BookService {
     };
   }
 
-  async bulkSetStatus(bookIds: number[], dto: Pick<SetStatusDto, 'status' | 'startedAt' | 'finishedAt'>, user: RequestUser): Promise<void> {
+  async bulkSetStatus(
+    bookIds: number[],
+    dto: Pick<SetStatusDto, 'status' | 'startedAt' | 'finishedAt' | 'elsewhere'>,
+    user: RequestUser,
+  ): Promise<void> {
     if (dto.status === undefined) throw new BadRequestException('status is required');
     const status = dto.status;
     const event = 'book.bulk.set_status';
     const startedAt = Date.now();
-    this.logger.log(`[${event}] [start] userId=${user.id} count=${bookIds.length} status=${status} - bulk set status started`);
+    this.logger.log(
+      `[${event}] [start] userId=${user.id} count=${bookIds.length} status=${status} elsewhere=${dto.elsewhere === true} - bulk set status started`,
+    );
     await this.verifyLibraryAccessForBookIds(bookIds, user);
     const timeZone = this.resolveUserTimeZone(user);
-    const datePatch: { startedAt?: Date | null; finishedAt?: Date | null } = {};
+    const datePatch: { startedAt?: Date | null; finishedAt?: Date | null; elsewhere?: boolean } = {};
     const dateKeys: { startedOn?: string | null; endedOn?: string | null } = {};
+    if (dto.elsewhere !== undefined) datePatch.elsewhere = dto.elsewhere === true;
 
     if (dto.startedAt !== undefined) {
       if (dto.startedAt === null) {

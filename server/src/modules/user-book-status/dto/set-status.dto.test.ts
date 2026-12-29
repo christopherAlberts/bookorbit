@@ -27,4 +27,10 @@ describe('SetStatusDto', () => {
     expect((await errorsFor({ status: 'done' })).length).toBeGreaterThan(0);
     expect((await errorsFor({ status: null })).length).toBeGreaterThan(0);
   });
+
+  it('accepts the Read elsewhere flag with or without an explicit status', async () => {
+    expect((await errorsFor({ status: 'read', elsewhere: true })).length).toBe(0);
+    expect((await errorsFor({ elsewhere: false })).length).toBe(0);
+    expect((await errorsFor({ elsewhere: 'yes' })).length).toBeGreaterThan(0);
+  });
 });

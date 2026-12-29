@@ -28,7 +28,11 @@ export interface CompletedCountLocalBook {
   hardcoverMetadataId: string | null;
   isbn13: string | null;
   isbn10: string | null;
-  /** True when source=auto, sessions, app/device attempts, or a non-ghost manual completion exist. */
+  /**
+   * True when source=auto, sessions, app/device attempts, or a non-ghost
+   * manual/picker-elsewhere completion exist (Hardcover-imported attempts never count).
+   * Switching Read in BookOrbit ↔ Read elsewhere must not flip this flag.
+   */
   hasGenuineLocalCompletion: boolean;
 }
 

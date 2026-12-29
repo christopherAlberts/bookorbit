@@ -74,13 +74,26 @@ export type UserBookStatus = {
   startedAt: string | null;
   finishedAt: string | null;
   updatedAt: string;
+  /**
+   * True when status is `read` and the latest completed attempt origin is Read elsewhere
+   * (`elsewhere` or leftover `hardcover`). Absent or false means a BookOrbit / device /
+   * in-app finish. Filters that only care about `status === 'read'` ignore this field.
+   */
+  elsewhere?: boolean;
 };
 
 export const READING_ATTEMPT_OUTCOMES = ["completed", "skimmed", "abandoned"] as const;
 export type ReadingAttemptOutcome = (typeof READING_ATTEMPT_OUTCOMES)[number];
 
-export const READING_ATTEMPT_ORIGINS = ["manual", "bookorbit", "kobo", "koreader", "hardcover", "migration"] as const;
+export const READING_ATTEMPT_ORIGINS = ["manual", "bookorbit", "kobo", "koreader", "hardcover", "migration", "elsewhere"] as const;
 export type ReadingAttemptOrigin = (typeof READING_ATTEMPT_ORIGINS)[number];
+
+/** Origins that mean "Read elsewhere" in the status picker and Completed-in-app shelf. */
+export const ELSEWHERE_READING_ATTEMPT_ORIGINS = ["elsewhere", "hardcover"] as const satisfies readonly ReadingAttemptOrigin[];
+
+export function isElsewhereReadingAttemptOrigin(origin: ReadingAttemptOrigin): boolean {
+  return (ELSEWHERE_READING_ATTEMPT_ORIGINS as readonly string[]).includes(origin);
+}
 
 export type ReadingAttempt = {
   id: number;

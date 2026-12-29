@@ -9,8 +9,11 @@ import type {
   BookProgressChangedEvent,
   BookRestoredEvent,
   BookTransferredEvent,
+  UserBookStatus,
 } from '@bookorbit/types'
 import { getSocket } from '@/features/scanner/composables/useScanProgress'
+
+export type BookStatusChangedEvent = { bookId: number; readStatus: UserBookStatus }
 
 type BookIdsCallback = (bookIds: number[]) => void
 type BookTransferredCallback = (event: BookTransferredEvent) => void
@@ -19,6 +22,7 @@ type BookMergedCallback = (event: BookMergedEvent) => void
 type BookMergeJobCallback = (event: BookMergeJobEvent) => void
 type BookLinksChangedCallback = (event: BookLinksChangedEvent) => void
 type BooksChangedCallback = () => void
+type BookStatusChangedCallback = (event: BookStatusChangedEvent) => void
 
 const missingCallbacks = new Set<BookIdsCallback>()
 const restoredCallbacks = new Set<BookIdsCallback>()
@@ -30,6 +34,7 @@ const mergeProgressCallbacks = new Set<BookMergeJobCallback>()
 const mergeFinishedCallbacks = new Set<BookMergeJobCallback>()
 const linksChangedCallbacks = new Set<BookLinksChangedCallback>()
 const booksChangedCallbacks = new Set<BooksChangedCallback>()
+const statusChangedCallbacks = new Set<BookStatusChangedCallback>()
 
 let pendingMissingCount = 0
 let pendingRestoredCount = 0
@@ -64,6 +69,11 @@ function flushMovedToast() {
 
 function announceBooksChanged() {
   for (const cb of booksChangedCallbacks) cb()
+}
+
+/** Same-tab status edits (detail page, table cell, card menu) patch KeepAlive grids without a reload. */
+export function announceBookStatusChanged(event: BookStatusChangedEvent) {
+  for (const cb of statusChangedCallbacks) cb(event)
 }
 
 let initialized = false
@@ -190,6 +200,11 @@ export function useBookEvents() {
     return registerCallback(booksChangedCallbacks, cb)
   }
 
+  /** This tab changed a book's reading status; patch the matching card in kept-alive lists. */
+  function onBookStatusChanged(cb: BookStatusChangedCallback): () => void {
+    return registerCallback(statusChangedCallbacks, cb)
+  }
+
   return {
     onBookMissing,
     onBookRestored,
@@ -201,5 +216,6 @@ export function useBookEvents() {
     onBookMergeFinished,
     onBookLinksChanged,
     onBooksChanged,
+    onBookStatusChanged,
   }
 }

@@ -26,6 +26,7 @@ import {
   getBookMediaKind,
   isAudioFormat,
   isComicFormat,
+  isElsewhereReadingAttemptOrigin,
   normalizeCoverAspectRatio,
 } from '@bookorbit/types';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
@@ -82,6 +83,7 @@ import {
   narrators,
   audiobookProgress,
   koreaderBookHashLinks,
+  readingAttempts,
   readingProgress,
   userBookReadAloudSyncSettings,
   userBookRatings,
@@ -939,7 +941,7 @@ export class BookRepository {
         .orderBy(asc(bookSeriesMemberships.bookId), asc(bookSeriesMemberships.displayOrder), asc(bookSeriesMemberships.seriesId)),
     ]);
 
-    const [statusRows, fileProgressRows, audiobookProgressRows] = await Promise.all([
+    const [rawStatusRows, fileProgressRows, audiobookProgressRows] = await Promise.all([
       this.db
         .select({
           bookId: userBookStatus.bookId,
@@ -971,6 +973,7 @@ export class BookRepository {
         .where(and(eq(audiobookProgress.userId, userId), inArray(audiobookProgress.bookId, bookIds))),
     ]);
 
+    const statusRows = await this.withElsewhereFlags(userId, rawStatusRows);
     const fileProgressById = new Map(fileProgressRows.map((row) => [row.bookFileId, row]));
     const audiobookProgressByBookId = new Map(audiobookProgressRows.map((row) => [row.bookId, row]));
     const progressRows = bookRefs.flatMap((book) => {
@@ -991,6 +994,39 @@ export class BookRepository {
     });
 
     return { authorRows, fileRows, genreRows, tagRows, progressRows, statusRows, narratorRows, seriesMembershipRows };
+  }
+
+  private async withElsewhereFlags<T extends { bookId: number; status: string }>(
+    userId: number,
+    statusRows: T[],
+  ): Promise<Array<T & { elsewhere: boolean }>> {
+    const readIds = statusRows.filter((row) => row.status === 'read').map((row) => row.bookId);
+    if (readIds.length === 0) return statusRows.map((row) => ({ ...row, elsewhere: false }));
+    const elsewhereRows = await this.db
+      .selectDistinctOn([readingAttempts.bookId], {
+        bookId: readingAttempts.bookId,
+        origin: readingAttempts.origin,
+      })
+      .from(readingAttempts)
+      .where(
+        and(
+          eq(readingAttempts.userId, userId),
+          inArray(readingAttempts.bookId, readIds),
+          eq(readingAttempts.outcome, 'completed'),
+          isNull(readingAttempts.deletedAt),
+        ),
+      )
+      .orderBy(
+        readingAttempts.bookId,
+        sql`coalesce(${readingAttempts.endedOn}, ${readingAttempts.startedOn}) desc nulls last`,
+        desc(readingAttempts.id),
+      );
+    const elsewhereIds = new Set(
+      elsewhereRows
+        .filter((row) => row.bookId != null && isElsewhereReadingAttemptOrigin(row.origin))
+        .map((row) => row.bookId!),
+    );
+    return statusRows.map((row) => ({ ...row, elsewhere: row.status === 'read' && elsewhereIds.has(row.bookId) }));
   }
 
   async findCardsByBookIds(bookIds: number[], userId: number) {

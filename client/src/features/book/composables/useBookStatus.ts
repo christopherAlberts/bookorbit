@@ -1,6 +1,7 @@
 import { api } from '@/lib/api'
 import { Book, BookCheck, BookMarked, BookOpen, BookX, Pause, RotateCcw, ScanLine } from '@lucide/vue'
 import type { ReadStatus, UserBookStatus } from '@bookorbit/types'
+import { announceBookStatusChanged } from './useBookEvents'
 
 export const STATUS_ICONS: Record<ReadStatus, unknown> = {
   unread: Book,
@@ -28,6 +29,7 @@ export type ReadStatusPatch = {
   status?: ReadStatus
   startedAt?: string | null
   finishedAt?: string | null
+  elsewhere?: boolean
 }
 
 export type BulkReadingStatePatch = ReadStatusPatch & { status: ReadStatus }
@@ -59,11 +61,13 @@ export function useBookStatus() {
       }
       throw new ReadStatusUpdateError(`HTTP ${res.status}`, errorCode)
     }
-    return (await res.json()) as UserBookStatus
+    const readStatus = (await res.json()) as UserBookStatus
+    announceBookStatusChanged({ bookId, readStatus })
+    return readStatus
   }
 
-  async function setStatus(bookId: number, status: ReadStatus): Promise<UserBookStatus> {
-    return updateStatus(bookId, { status })
+  async function setStatus(bookId: number, status: ReadStatus, elsewhere?: boolean): Promise<UserBookStatus> {
+    return updateStatus(bookId, elsewhere === undefined ? { status } : { status, elsewhere })
   }
 
   return { setStatus, updateStatus }

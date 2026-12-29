@@ -1,12 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, max, min } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, max, min, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { ReadingAttemptOrigin, ReadStatus, ReadStatusSource } from '@bookorbit/types';
 
 import { DB } from '../../db';
 import { resolveTimeZone } from '../../common/utils/timezone.utils';
 import * as schema from '../../db/schema';
-import { readingSessions, userBookStatus, users } from '../../db/schema';
-import type { ReadStatus, ReadStatusSource } from '@bookorbit/types';
+import { readingAttempts, readingSessions, userBookStatus, users } from '../../db/schema';
 import type { UserBookStatusRow } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
@@ -69,6 +69,38 @@ export class UserBookStatusRepository {
       .select()
       .from(userBookStatus)
       .where(and(eq(userBookStatus.userId, userId), inArray(userBookStatus.bookId, bookIds)));
+  }
+
+  /**
+   * Latest completed attempt origin per book. Used to mark Read elsewhere without scanning
+   * every attempt in the library.
+   */
+  async findLatestCompletedOrigins(userId: number, bookIds: number[]): Promise<Map<number, ReadingAttemptOrigin>> {
+    if (bookIds.length === 0) return new Map();
+    const rows = await this.db
+      .selectDistinctOn([readingAttempts.bookId], {
+        bookId: readingAttempts.bookId,
+        origin: readingAttempts.origin,
+      })
+      .from(readingAttempts)
+      .where(
+        and(
+          eq(readingAttempts.userId, userId),
+          inArray(readingAttempts.bookId, bookIds),
+          eq(readingAttempts.outcome, 'completed'),
+          isNull(readingAttempts.deletedAt),
+        ),
+      )
+      .orderBy(
+        readingAttempts.bookId,
+        sql`coalesce(${readingAttempts.endedOn}, ${readingAttempts.startedOn}) desc nulls last`,
+        desc(readingAttempts.id),
+      );
+    const map = new Map<number, ReadingAttemptOrigin>();
+    for (const row of rows) {
+      if (row.bookId != null) map.set(row.bookId, row.origin);
+    }
+    return map;
   }
 
   async findSessionBoundariesForBook(userId: number, bookId: number): Promise<SessionBoundaries> {

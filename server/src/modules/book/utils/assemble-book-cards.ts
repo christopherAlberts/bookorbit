@@ -84,6 +84,7 @@ type StatusRow = {
   startedAt: Date | null;
   finishedAt: Date | null;
   updatedAt: Date;
+  elsewhere?: boolean;
 };
 type CustomMetadataRow = {
   bookId: number;
@@ -151,12 +152,14 @@ export function assembleBookCards(
 
   const statusByBookId = new Map<number, UserBookStatus>();
   for (const row of statusRows) {
+    const status = row.status as UserBookStatus['status'];
     statusByBookId.set(row.bookId, {
-      status: row.status as UserBookStatus['status'],
+      status,
       source: row.source as UserBookStatus['source'],
       startedAt: row.startedAt?.toISOString() ?? null,
       finishedAt: row.finishedAt?.toISOString() ?? null,
       updatedAt: row.updatedAt.toISOString(),
+      elsewhere: status === 'read' ? row.elsewhere === true : false,
     });
   }
 

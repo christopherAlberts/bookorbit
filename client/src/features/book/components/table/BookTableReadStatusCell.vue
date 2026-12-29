@@ -2,9 +2,15 @@
 import { ref, computed, watch } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import { STATUS_ICONS, STATUS_COLORS } from '@/features/book/composables/useBookStatus'
-import { readStatusLabel } from '@/features/book/lib/read-status-label'
+import {
+  currentReadStatusLabel,
+  isStatusPickerSelected,
+  statusPickerLabel,
+  statusPickerOptions,
+  type StatusPickerOption,
+} from '@/features/book/lib/status-picker-options'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { READ_STATUSES, type ReadStatus, type UserBookStatus } from '@bookorbit/types'
+import type { ReadStatus, UserBookStatus } from '@bookorbit/types'
 
 const props = defineProps<{
   value: UserBookStatus | null
@@ -14,18 +20,19 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   activate: []
-  save: [value: ReadStatus]
+  save: [value: { status: ReadStatus; elsewhere?: boolean }]
   cancel: []
   navigate: [direction: 'next' | 'prev']
 }>()
 
 const isOpen = ref(false)
 const saving = ref(false)
+const statusOptions = statusPickerOptions()
 
 const currentStatus = computed<ReadStatus>(() => props.value?.status ?? 'unread')
 const CurrentIcon = computed(() => STATUS_ICONS[currentStatus.value] as unknown)
 const currentColor = computed(() => STATUS_COLORS[currentStatus.value])
-const currentLabel = computed(() => readStatusLabel(currentStatus.value) ?? readStatusLabel('unread'))
+const currentLabel = computed(() => currentReadStatusLabel(props.value))
 
 watch(
   () => props.isActive,
@@ -45,10 +52,14 @@ function handleOpenChange(open: boolean) {
   }
 }
 
-function selectOption(status: ReadStatus) {
+function selectOption(option: StatusPickerOption) {
   saving.value = true
   isOpen.value = false
-  emit('save', status)
+  emit('save', option.kind === 'read' ? { status: option.status, elsewhere: option.elsewhere } : { status: option.status })
+}
+
+function isSelected(option: StatusPickerOption) {
+  return isStatusPickerSelected(option, props.value)
 }
 
 function handleTab(e: KeyboardEvent) {
@@ -74,14 +85,14 @@ function handleTab(e: KeyboardEvent) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" class="min-w-[140px]" :trap-focus="false" @keydown.tab.prevent="handleTab">
         <DropdownMenuItem
-          v-for="status in READ_STATUSES"
-          :key="status"
+          v-for="option in statusOptions"
+          :key="option.key"
           class="gap-2 text-xs"
-          :class="status === currentStatus ? 'text-primary font-medium' : ''"
-          @select="selectOption(status)"
+          :class="isSelected(option) ? 'text-primary font-medium' : ''"
+          @select="selectOption(option)"
         >
-          <component :is="STATUS_ICONS[status]" :size="12" :class="STATUS_COLORS[status]" />
-          {{ readStatusLabel(status) }}
+          <component :is="STATUS_ICONS[option.status]" :size="12" :class="STATUS_COLORS[option.status]" />
+          {{ statusPickerLabel(option) }}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

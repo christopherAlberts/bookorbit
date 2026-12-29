@@ -4,6 +4,7 @@ import { api } from '@/lib/api'
 import { i18n } from '@/i18n'
 import type { BookCard, CustomMetadataBookValue, ReadStatus } from '@bookorbit/types'
 import { savePersonalRating } from '../lib/personal-rating'
+import { announceBookStatusChanged } from './useBookEvents'
 import type { ColumnId } from './tableColumnSchema'
 import { COLUMN_DEF_MAP, isCustomColumnId, parseCustomFieldId } from './tableColumnSchema'
 
@@ -88,20 +89,32 @@ export function useTableCellEditor() {
 
     try {
       if (columnId === 'readStatus') {
-        const status = newValue as ReadStatus
+        const patch =
+          typeof newValue === 'object' && newValue !== null && 'status' in newValue
+            ? (newValue as { status: ReadStatus; elsewhere?: boolean })
+            : { status: newValue as ReadStatus }
+        const body = patch.elsewhere === undefined ? { status: patch.status } : { status: patch.status, elsewhere: patch.elsewhere === true }
         const res = await api(`/api/v1/books/${bookId}/status`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status }),
+          body: JSON.stringify(body),
         })
         if (!res.ok) throw new Error(await getApiErrorMessage(res as Response))
         let updatedReadStatus: BookCard['readStatus'] = null
         try {
           updatedReadStatus = (await (res as Response).json()) as BookCard['readStatus']
         } catch {
-          updatedReadStatus = { status, source: 'manual', startedAt: null, finishedAt: null, updatedAt: new Date().toISOString() }
+          updatedReadStatus = {
+            status: patch.status,
+            source: 'manual',
+            startedAt: null,
+            finishedAt: null,
+            updatedAt: new Date().toISOString(),
+            elsewhere: patch.elsewhere === true,
+          }
         }
         onSuccess({ readStatus: updatedReadStatus })
+        if (updatedReadStatus) announceBookStatusChanged({ bookId, readStatus: updatedReadStatus })
       } else if (columnId === 'rating') {
         const { rating, ratingExact } = await savePersonalRating(bookId, newValue as number | null)
         onSuccess({ rating, ratingExact: ratingExact ?? null })

@@ -252,9 +252,10 @@ export class HardcoverImportService {
   }
 
   /**
-   * Seed hardcover-origin attempts before updateManual. Without this, a status-only Read pull
+   * Seed external attempts before updateManual. Without this, a status-only Read pull
    * (empty hardcoverReads, or reads with no finish date) lets applyManualStatus invent a local
-   * origin='manual' completed attempt, which then pollutes Completed in BookOrbit.
+   * origin='manual' completed attempt, which then pollutes Completed in BookOrbit. Imports keep
+   * origin='hardcover'; Read elsewhere is derived at read time from that origin.
    */
   private async importExternalReadsForRow(
     userId: number,

@@ -11,6 +11,7 @@ import type {
 
 import { ReadingAttemptRepository, type AttemptProjection } from './reading-attempt.repository';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
+import { attemptIsElsewhere, targetOriginForRead } from './reading-elsewhere';
 import { READING_DATE_ERROR_CODES } from './user-book-status.constants';
 import { hasReachedProgressThreshold } from '../../common/utils/progress-threshold.utils';
 import { cawpileFromColumns, withoutCawpileColumns, type CawpileColumnValues } from '../../common/utils/cawpile.utils';
@@ -24,6 +25,25 @@ function outcomeForStatus(status: ReadStatus): ReadingAttemptOutcome | null {
   if (status === 'skimmed') return 'skimmed';
   if (status === 'abandoned') return 'abandoned';
   return null;
+}
+
+/**
+ * Reclassify an existing completed finish between BookOrbit and elsewhere.
+ * Device / auto origins stay put when the user picks "Read in BookOrbit".
+ * Leftover `hardcover` imports already read as elsewhere, so they are not rewritten
+ * when the picker stays on Read elsewhere.
+ */
+function originSwitchPatch(
+  latestOrigin: ReadingAttemptOrigin,
+  targetOrigin: ReadingAttemptOrigin | null,
+): { origin: ReadingAttemptOrigin } | Record<string, never> {
+  if (!targetOrigin || latestOrigin === targetOrigin) return {};
+  if (targetOrigin === 'elsewhere') {
+    if (latestOrigin === 'hardcover') return {};
+    return { origin: 'elsewhere' };
+  }
+  if (attemptIsElsewhere(latestOrigin)) return { origin: 'manual' };
+  return {};
 }
 
 /**
@@ -49,6 +69,8 @@ function projectionDatesFor(
 
 type ManualStatusOptions = {
   statusWasExplicit?: boolean;
+  /** When status is `read`, true marks Read elsewhere and false marks Read in BookOrbit. */
+  elsewhere?: boolean;
 };
 
 @Injectable()
@@ -79,6 +101,7 @@ export class ReadingAttemptService {
       const hasEndedOn = endedOn !== undefined;
       const hasDatePatch = hasStartedOn || hasEndedOn;
       const statusWasExplicit = options.statusWasExplicit !== false;
+      const elsewhereRequested = options.elsewhere;
       let projectedStatus = status;
 
       const requireUpdatedAttempt = async (
@@ -186,19 +209,31 @@ export class ReadingAttemptService {
         } else {
           const outcome = outcomeForStatus(status);
           if (outcome) {
+            const markingRead = status === 'read';
+            const targetOrigin = markingRead && elsewhereRequested !== undefined ? targetOriginForRead(elsewhereRequested) : null;
+            // Read elsewhere must not invent today's finish date; in-app reads still seed today when omitted.
+            const defaultEndedOn = (resolvedStartedOn: string | null): string | null => {
+              if (hasEndedOn) return endedOn ?? null;
+              if (markingRead && elsewhereRequested === true) return null;
+              return notBeforeStart(today, resolvedStartedOn);
+            };
+
             if (active) {
               const resolvedStartedOn = hasStartedOn ? (startedOn ?? null) : active.startedOn;
-              const resolvedEndedOn = hasEndedOn ? (endedOn ?? null) : notBeforeStart(today, resolvedStartedOn);
+              const resolvedEndedOn = defaultEndedOn(resolvedStartedOn);
               this.validateDates(resolvedStartedOn, resolvedEndedOn);
+              // Closing a device/app attempt as "Read in BookOrbit" keeps its origin; only
+              // "Read elsewhere" rewrites it so filters and the shelf stay accurate.
               latest = await requireUpdatedAttempt(active.id, {
                 ...(hasStartedOn ? { startedOn: startedOn ?? null } : {}),
                 endedOn: resolvedEndedOn,
                 outcome,
+                ...(targetOrigin === 'elsewhere' ? { origin: 'elsewhere' } : {}),
               });
               active = null;
             } else if (latest?.outcome !== outcome) {
               const resolvedStartedOn = startedOn ?? null;
-              const resolvedEndedOn = hasEndedOn ? (endedOn ?? null) : notBeforeStart(today, resolvedStartedOn);
+              const resolvedEndedOn = defaultEndedOn(resolvedStartedOn);
               this.validateDates(resolvedStartedOn, resolvedEndedOn);
               changed = true;
               latest = await this.repo.create(tx, {
@@ -207,16 +242,20 @@ export class ReadingAttemptService {
                 startedOn: resolvedStartedOn,
                 endedOn: resolvedEndedOn,
                 outcome,
-                origin: 'manual',
+                origin: targetOrigin ?? 'manual',
               });
-            } else if (latest && hasDatePatch) {
-              const resolvedStartedOn = hasStartedOn ? (startedOn ?? null) : latest.startedOn;
-              const resolvedEndedOn = hasEndedOn ? (endedOn ?? null) : latest.endedOn;
-              this.validateDates(resolvedStartedOn, resolvedEndedOn);
-              latest = await requireUpdatedAttempt(latest.id, {
-                ...(hasStartedOn ? { startedOn: startedOn ?? null } : {}),
-                ...(hasEndedOn ? { endedOn: endedOn ?? null } : {}),
-              });
+            } else if (latest) {
+              const originPatch = originSwitchPatch(latest.origin, targetOrigin);
+              if (hasDatePatch || Object.keys(originPatch).length > 0) {
+                const resolvedStartedOn = hasStartedOn ? (startedOn ?? null) : latest.startedOn;
+                const resolvedEndedOn = hasEndedOn ? (endedOn ?? null) : latest.endedOn;
+                this.validateDates(resolvedStartedOn, resolvedEndedOn);
+                latest = await requireUpdatedAttempt(latest.id, {
+                  ...(hasStartedOn ? { startedOn: startedOn ?? null } : {}),
+                  ...(hasEndedOn ? { endedOn: endedOn ?? null } : {}),
+                  ...originPatch,
+                });
+              }
             }
           } else if (active) {
             const resolvedStartedOn = hasStartedOn ? (startedOn ?? null) : active.startedOn;
@@ -256,12 +295,14 @@ export class ReadingAttemptService {
       };
       changed ||= this.hasProjectionChanged(current, projection);
       await this.repo.project(tx, userId, bookId, projection);
+      const elsewhere = projectedStatus === 'read' && attemptIsElsewhere(projectionTarget?.origin);
       return {
         status: projectedStatus,
         source: 'manual',
         startedAt: projected.startedOn,
         finishedAt: projected.endedOn,
         updatedAt: new Date().toISOString(),
+        elsewhere,
       };
     });
     if (changed) this.events.notifyChanged(userId);
@@ -272,7 +313,7 @@ export class ReadingAttemptService {
     userId: number;
     bookId: number;
     occurredOn: string;
-    origin: Exclude<ReadingAttemptOrigin, 'manual' | 'hardcover' | 'migration'>;
+    origin: Exclude<ReadingAttemptOrigin, 'manual' | 'hardcover' | 'migration' | 'elsewhere'>;
     progress: number;
     readingThreshold: number;
     finishThreshold: number;
@@ -377,6 +418,7 @@ export class ReadingAttemptService {
         startedAt: projectionTarget?.startedOn ?? null,
         finishedAt: projectionTarget?.outcome === 'completed' ? (projectionTarget.endedOn ?? null) : null,
         updatedAt: new Date().toISOString(),
+        elsewhere: false,
       };
     });
     if (changed) this.events.notifyChanged(input.userId);
@@ -445,6 +487,8 @@ export class ReadingAttemptService {
       // so we seed a closed hardcover attempt instead of an active one that updateManual would later
       // close as origin='manual'.
       if (closedOutcome) {
+        // Completed imports keep origin='hardcover'; Read elsewhere is derived at read time so
+        // Completed-tile genuine evidence and listened bucketing stay aligned with PR #26.
         await this.repo.create(tx, {
           userId,
           bookId,

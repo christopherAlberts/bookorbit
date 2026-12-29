@@ -177,4 +177,75 @@ describe('countLocalCompletedWorks', () => {
 
     expect(result.total).toBe(1);
   });
+
+  it('keeps the Completed total stable when a genuine finish is only relabeled Read elsewhere', () => {
+    const states = [
+      {
+        bookId: 60,
+        hardcoverBookId: 369692,
+        matchMethod: 'title_author',
+        matchError: null,
+        lastSyncedStatus: 'read',
+      },
+    ];
+    const titles = { hardcoverTitlesByBookId: new Map([[369692, 'Alloy Saga: The First Alloy']]) };
+    const bookOrbit = book({
+      bookId: 60,
+      title: 'Alloy Saga: Hidden Chronicle',
+      authors: ['Brandon Author'],
+      hasGenuineLocalCompletion: true,
+    });
+    const elsewhere = book({
+      bookId: 60,
+      title: 'Alloy Saga: Hidden Chronicle',
+      authors: ['Brandon Author'],
+      hasGenuineLocalCompletion: true,
+    });
+
+    expect(countLocalCompletedWorks([bookOrbit], states, [], titles).total).toBe(1);
+    expect(countLocalCompletedWorks([elsewhere], states, [], titles).total).toBe(1);
+  });
+
+  it('keeps Hardcover user-book grouping when the attempt stamp survives an elsewhere/manual origin switch', () => {
+    const result = countLocalCompletedWorks(
+      [
+        book({ bookId: 70, title: 'Imported Ebook', primaryFileFormat: 'epub', hasGenuineLocalCompletion: false }),
+        book({ bookId: 71, title: 'Imported Audio', primaryFileFormat: 'm4b', hasGenuineLocalCompletion: false }),
+      ],
+      [],
+      [
+        { bookId: 70, hardcoverUserBookId: 88001 },
+        { bookId: 71, hardcoverUserBookId: 88001 },
+      ],
+    );
+
+    expect(result.total).toBe(1);
+    expect(result.listenedCount).toBe(0);
+    expect(result.completedWorkBookIds).toEqual(new Set([70, 71]));
+  });
+
+  it('keeps mixed listened bucketing when the ebook copy is a non-genuine Hardcover import', () => {
+    const result = countLocalCompletedWorks(
+      [
+        book({
+          bookId: 80,
+          title: 'Imported Pair',
+          primaryFileFormat: 'epub',
+          linkGroupId: 12,
+          hasGenuineLocalCompletion: false,
+        }),
+        book({
+          bookId: 81,
+          title: 'Imported Pair',
+          primaryFileFormat: 'm4b',
+          linkGroupId: 12,
+          hasGenuineLocalCompletion: true,
+        }),
+      ],
+      [],
+      [],
+    );
+
+    expect(result).toMatchObject({ total: 1, listenedCount: 1 });
+  });
 });
