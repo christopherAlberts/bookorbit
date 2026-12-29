@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import type { BookCard, UserBookStatus } from '@bookorbit/types'
 
-const onBookStatusChanged = vi.fn()
+type BookStatusChangedEvent = { bookId: number; readStatus: UserBookStatus }
+const onBookStatusChanged = vi.fn<(event: BookStatusChangedEvent) => void>()
 
 vi.mock('../useBookEvents', () => ({
   useBookEvents: () => ({
-    onBookStatusChanged: (cb: (event: { bookId: number; readStatus: UserBookStatus }) => void) => {
+    onBookStatusChanged: (cb: (event: BookStatusChangedEvent) => void) => {
       onBookStatusChanged.mockImplementation(cb)
       return () => undefined
     },

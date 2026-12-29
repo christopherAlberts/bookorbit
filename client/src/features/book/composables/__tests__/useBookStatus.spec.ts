@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(),
-  announceBookStatusChanged: vi.fn(),
+  announceBookStatusChanged: vi.fn<(event: { bookId: number; readStatus: unknown }) => void>(),
 }))
 
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
