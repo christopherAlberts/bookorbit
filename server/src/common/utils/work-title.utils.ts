@@ -47,7 +47,7 @@ export function titlesCompatibleForWork(leftTitle: string | null | undefined, ri
   }
 
   // Do not bridge "Series: Subtitle" ↔ bare "Subtitle" here. That transitively collapses
-  // unrelated volumes that share a subtitle (e.g. Magic/Memory/Hypnosis: Tricks of the Mind).
+  // unrelated volumes that share a subtitle (e.g. Focus/Recall/Breath: Craft of Attention).
   // Hardcover ↔ local identity for bare-subtitle editions comes from ISBN, attempts, or states.
 
   return false;

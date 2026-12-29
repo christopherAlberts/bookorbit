@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { countLocalCompletedWorks, type CompletedCountLocalBook } from './completed-works';
+import { countLocalCompletedWorks, isRejectedImportPhantom, type CompletedCountLocalBook } from './completed-works';
 
 function book(overrides: Partial<CompletedCountLocalBook> & Pick<CompletedCountLocalBook, 'bookId' | 'title'>): CompletedCountLocalBook {
   return {
@@ -11,12 +11,13 @@ function book(overrides: Partial<CompletedCountLocalBook> & Pick<CompletedCountL
     hardcoverMetadataId: null,
     isbn13: null,
     isbn10: null,
+    hasGenuineLocalCompletion: true,
     ...overrides,
   };
 }
 
 describe('countLocalCompletedWorks', () => {
-  it('counts linked ebook and audiobook copies once and buckets mixed pairs as read', () => {
+  it('counts linked ebook and audiobook copies once and buckets mixed pairs as read by default', () => {
     const result = countLocalCompletedWorks(
       [
         book({ bookId: 1, title: 'Linked Work', primaryFileFormat: 'epub', linkGroupId: 9 }),
@@ -28,6 +29,31 @@ describe('countLocalCompletedWorks', () => {
 
     expect(result).toMatchObject({ total: 1, listenedCount: 0 });
     expect(result.completedWorkBookIds).toEqual(new Set([1, 2]));
+  });
+
+  it('counts a mixed work as listened when only the audiobook has genuine local completion evidence', () => {
+    const result = countLocalCompletedWorks(
+      [
+        book({
+          bookId: 1,
+          title: 'Mixed Work',
+          primaryFileFormat: 'epub',
+          linkGroupId: 9,
+          hasGenuineLocalCompletion: false,
+        }),
+        book({
+          bookId: 2,
+          title: 'Mixed Work',
+          primaryFileFormat: 'm4b',
+          linkGroupId: 9,
+          hasGenuineLocalCompletion: true,
+        }),
+      ],
+      [],
+      [],
+    );
+
+    expect(result).toMatchObject({ total: 1, listenedCount: 1 });
   });
 
   it('counts audiobook-only works as listened', () => {
@@ -70,8 +96,8 @@ describe('countLocalCompletedWorks', () => {
         book({ bookId: 31, title: 'State Audio', status: 'unread', primaryFileFormat: 'm4b' }),
       ],
       [
-        { bookId: 30, hardcoverBookId: 900, matchMethod: 'isbn', matchError: null },
-        { bookId: 31, hardcoverBookId: 900, matchMethod: 'isbn', matchError: null },
+        { bookId: 30, hardcoverBookId: 900, matchMethod: 'isbn', matchError: null, lastSyncedStatus: 'read' },
+        { bookId: 31, hardcoverBookId: 900, matchMethod: 'isbn', matchError: null, lastSyncedStatus: null },
       ],
       [],
     );
@@ -89,5 +115,66 @@ describe('countLocalCompletedWorks', () => {
       [],
     );
     expect(result.total).toBe(2);
+  });
+
+  it('does not count a rejected title_author import ghost as an extra local work', () => {
+    const ghost = book({
+      bookId: 207,
+      title: 'Alloy Saga: Hidden Chronicle',
+      authors: ['Brandon Author'],
+      hasGenuineLocalCompletion: false,
+    });
+    const genuine = book({
+      bookId: 488,
+      title: 'The First Alloy',
+      authors: ['Brandon Author'],
+      primaryFileFormat: 'm4b',
+      hasGenuineLocalCompletion: true,
+    });
+    const states = [
+      {
+        bookId: 207,
+        hardcoverBookId: 369692,
+        matchMethod: 'title_author',
+        matchError: null,
+        lastSyncedStatus: 'read',
+      },
+    ];
+    const hardcoverTitlesByBookId = new Map<number, string | null>([[369692, 'Alloy Saga: The First Alloy']]);
+
+    expect(isRejectedImportPhantom(ghost, states, hardcoverTitlesByBookId)).toBe(true);
+
+    const withGhost = countLocalCompletedWorks([ghost, genuine], states, [], { hardcoverTitlesByBookId });
+    expect(withGhost.total).toBe(1);
+    expect(withGhost.completedWorkBookIds).toEqual(new Set([488]));
+
+    const withoutTitles = countLocalCompletedWorks([ghost, genuine], states, []);
+    expect(withoutTitles.total).toBe(2);
+  });
+
+  it('still counts a genuine local completion even when a title_author link looks wrong', () => {
+    const result = countLocalCompletedWorks(
+      [
+        book({
+          bookId: 50,
+          title: 'Alloy Saga: Hidden Chronicle',
+          authors: ['Brandon Author'],
+          hasGenuineLocalCompletion: true,
+        }),
+      ],
+      [
+        {
+          bookId: 50,
+          hardcoverBookId: 369692,
+          matchMethod: 'title_author',
+          matchError: null,
+          lastSyncedStatus: 'read',
+        },
+      ],
+      [],
+      { hardcoverTitlesByBookId: new Map([[369692, 'Alloy Saga: The First Alloy']]) },
+    );
+
+    expect(result.total).toBe(1);
   });
 });

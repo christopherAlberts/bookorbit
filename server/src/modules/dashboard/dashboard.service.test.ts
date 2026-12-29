@@ -297,7 +297,9 @@ describe('DashboardService', () => {
     });
 
     expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledWith(user, 'always');
-    expect(dashboardRepo.countCompletedBooksBreakdown).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES);
+    expect(dashboardRepo.countCompletedBooksBreakdown).toHaveBeenCalledWith([404], 21, EMPTY_CONTENT_FILTER_RULES, {
+      hardcoverTitlesByBookId: expect.any(Map),
+    });
     // Top tile keeps the broader local-read breakdown; shelf filtering is separate.
     expect(dashboardRepo.countCompletedBooks).not.toHaveBeenCalled();
     expect(dashboardRepo.findCompletedBookIds).not.toHaveBeenCalled();

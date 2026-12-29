@@ -335,13 +335,15 @@ export class DashboardRepository {
    * and duplicate editions count once. Password-protected libraries must already be filtered
    * out of `accessibleLibraryIds` by the caller.
    *
-   * Mixed ebook + audiobook works count as read, not listened (listened only when every
-   * completed copy is audiobook-primary).
+   * Mixed works count as listened when only the audiobook copy has genuine local completion
+   * evidence; otherwise they count as read. Pass `hardcoverTitlesByBookId` so rejected
+   * title_author import ghosts are not counted as extra local works.
    */
   async countCompletedBooksBreakdown(
     accessibleLibraryIds: number[],
     userId: number,
     contentFilters?: ContentFilterRules,
+    options: { hardcoverTitlesByBookId?: ReadonlyMap<number, string | null> } = {},
   ): Promise<{ total: number; listenedCount: number; completedWorkBookIds: number[] }> {
     if (accessibleLibraryIds.length === 0) return { total: 0, listenedCount: 0, completedWorkBookIds: [] };
 
@@ -353,7 +355,9 @@ export class DashboardRepository {
     const expandedIds = await this.expandCompletedCountBookIds([...seedIds, ...attemptBookIds]);
     const localBooks = await this.findCompletedCountLocalBooks(expandedIds, userId);
     const states = await this.findCompletedCountHardcoverStates(userId, expandedIds);
-    const breakdown = countLocalCompletedWorks(localBooks, states, attempts);
+    const breakdown = countLocalCompletedWorks(localBooks, states, attempts, {
+      hardcoverTitlesByBookId: options.hardcoverTitlesByBookId,
+    });
 
     return {
       total: breakdown.total,
@@ -391,17 +395,61 @@ export class DashboardRepository {
   private async findCompletedCountLocalBooks(bookIds: number[], userId: number): Promise<CompletedCountLocalBook[]> {
     if (bookIds.length === 0) return [];
 
+    const hasReadingSessions = sql<boolean>`exists (
+      select 1 from ${readingSessions}
+      where ${readingSessions.userId} = ${userId}
+        and ${readingSessions.bookId} = ${books.id}
+    )`;
+
+    const hasAppOrDeviceCompletedAttempt = sql<boolean>`exists (
+      select 1 from ${readingAttempts}
+      where ${readingAttempts.userId} = ${userId}
+        and ${readingAttempts.bookId} = ${books.id}
+        and ${readingAttempts.outcome} = 'completed'
+        and ${readingAttempts.deletedAt} is null
+        and ${readingAttempts.origin} in ('bookorbit', 'kobo', 'koreader', 'migration')
+    )`;
+
+    const hasGenuineManualCompletion = sql<boolean>`(
+      exists (
+        select 1 from ${readingAttempts}
+        where ${readingAttempts.userId} = ${userId}
+          and ${readingAttempts.bookId} = ${books.id}
+          and ${readingAttempts.outcome} = 'completed'
+          and ${readingAttempts.deletedAt} is null
+          and ${readingAttempts.origin} = 'manual'
+      )
+      and not (
+        ${userBookStatus.finishedAt} is null
+        and exists (
+          select 1 from ${hardcoverBookState}
+          where ${hardcoverBookState.userId} = ${userId}
+            and ${hardcoverBookState.bookId} = ${books.id}
+            and ${hardcoverBookState.lastSyncedStatus} = 'read'
+        )
+        and not exists (
+          select 1 from ${readingSessions}
+          where ${readingSessions.userId} = ${userId}
+            and ${readingSessions.bookId} = ${books.id}
+        )
+      )
+    )`;
+
     const rows = await this.db
       .select({
         bookId: books.id,
         title: bookMetadata.title,
         primaryFileFormat: bookFiles.format,
         status: userBookStatus.status,
+        source: userBookStatus.source,
         linkGroupId: bookLinks.groupId,
         hardcoverMetadataId: bookMetadata.hardcoverId,
         isbn13: bookMetadata.isbn13,
         isbn10: bookMetadata.isbn10,
         authorsCsv: sql<string>`coalesce(string_agg(${authors.name}, '||' order by ${bookAuthors.displayOrder}, ${bookAuthors.authorId}), '')`,
+        hasReadingSessions,
+        hasAppOrDeviceCompletedAttempt,
+        hasGenuineManualCompletion,
       })
       .from(books)
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
@@ -416,6 +464,8 @@ export class DashboardRepository {
         bookMetadata.title,
         bookFiles.format,
         userBookStatus.status,
+        userBookStatus.source,
+        userBookStatus.finishedAt,
         bookLinks.groupId,
         bookMetadata.hardcoverId,
         bookMetadata.isbn13,
@@ -432,6 +482,11 @@ export class DashboardRepository {
       hardcoverMetadataId: row.hardcoverMetadataId,
       isbn13: row.isbn13,
       isbn10: row.isbn10,
+      hasGenuineLocalCompletion:
+        row.source === 'auto' ||
+        Boolean(row.hasReadingSessions) ||
+        Boolean(row.hasAppOrDeviceCompletedAttempt) ||
+        Boolean(row.hasGenuineManualCompletion),
     }));
   }
 
@@ -443,6 +498,7 @@ export class DashboardRepository {
         hardcoverBookId: hardcoverBookState.hardcoverBookId,
         matchMethod: hardcoverBookState.matchMethod,
         matchError: hardcoverBookState.matchError,
+        lastSyncedStatus: hardcoverBookState.lastSyncedStatus,
       })
       .from(hardcoverBookState)
       .where(and(eq(hardcoverBookState.userId, userId), inArray(hardcoverBookState.bookId, bookIds)));

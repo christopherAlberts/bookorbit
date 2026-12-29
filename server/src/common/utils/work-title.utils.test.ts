@@ -14,8 +14,8 @@ describe('titlesCompatibleForWork', () => {
   });
 
   it('does not bridge a bare subtitle onto unrelated qualified volumes', () => {
-    expect(titlesCompatibleForWork('Tricks of the Mind', 'Magic: Tricks of the Mind')).toBe(false);
-    expect(titlesCompatibleForWork('Magic: Tricks of the Mind', 'Memory: Tricks of the Mind')).toBe(false);
+    expect(titlesCompatibleForWork('Craft of Attention', 'Focus: Craft of Attention')).toBe(false);
+    expect(titlesCompatibleForWork('Focus: Craft of Attention', 'Recall: Craft of Attention')).toBe(false);
     expect(titlesCompatibleForWork('The First Alloy', 'Alloy Saga: The First Alloy')).toBe(false);
   });
 

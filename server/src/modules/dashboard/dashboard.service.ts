@@ -154,12 +154,15 @@ export class DashboardService {
 
     const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user, 'always'), user);
     const contentFilters = user.isSuperuser ? undefined : user.contentFilters;
+    // Resolve Hardcover first so local counting can drop rejected title_author import ghosts.
+    const hardcover = await this.resolveHardcoverCompletedContribution(user);
     const local =
       accessibleLibraryIds.length === 0
         ? { total: 0, listenedCount: 0, completedWorkBookIds: [] }
-        : await this.dashboardRepo.countCompletedBooksBreakdown(accessibleLibraryIds, user.id, contentFilters);
+        : await this.dashboardRepo.countCompletedBooksBreakdown(accessibleLibraryIds, user.id, contentFilters, {
+            hardcoverTitlesByBookId: hardcover.titlesByBookId,
+          });
 
-    const hardcover = await this.resolveHardcoverCompletedContribution(user);
     const summary = buildCompletedCountSummary(local, hardcover);
 
     this.logger.debug(
@@ -174,17 +177,18 @@ export class DashboardService {
       // local works and private-library matches while keeping unread-only local matches.
       const unmatched = await this.hardcoverUnmatchedService.getUnmatchedBooks(user);
       const state = hardcoverStateFromUnmatched(unmatched.state);
+      const titlesByBookId = new Map(unmatched.books.map((book) => [book.hardcoverBookId, book.title]));
       if (state === 'unconfigured' || state === 'disabled' || state === 'error') {
-        return { state, onlyCount: 0 };
+        return { state, onlyCount: 0, titlesByBookId };
       }
-      return { state, onlyCount: unmatched.unmatchedCounts.read };
+      return { state, onlyCount: unmatched.unmatchedCounts.read, titlesByBookId };
     } catch (err) {
       const errorClass = err instanceof Error ? err.constructor.name : 'Error';
       const error = sanitizeLogValue(err instanceof Error ? err.message : String(err));
       this.logger.warn(
         `[dashboard.completed_count] [fail] userId=${user.id} errorClass=${errorClass} error="${error}" - Hardcover completed contribution failed; using local count`,
       );
-      return { state: 'error' as const, onlyCount: 0 };
+      return { state: 'error' as const, onlyCount: 0, titlesByBookId: new Map<number, string | null>() };
     }
   }
 
