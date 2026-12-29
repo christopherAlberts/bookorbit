@@ -9,6 +9,7 @@ import { DB } from '../../db';
 import * as schema from '../../db/schema';
 import type { HardcoverBookState, HardcoverUserSetting, NewHardcoverBookState, NewHardcoverUserSetting } from '../../db/schema';
 import { HARDCOVER_EXTERNAL_PROVIDER } from './hardcover-read-selection';
+import { parseHardcoverUserBookExternalId } from './hardcover-user-book-external-id';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -73,6 +74,12 @@ export interface HardcoverImportLocalBook {
   progress: number | null;
   /** Present when the book belongs to a book_links group; used by Completed dedup. */
   linkGroupId?: number | null;
+}
+
+/** Completed Hardcover user-book attempt stamps used for Completed counting coverage. */
+export interface HardcoverCompletedUserBookAttempt {
+  bookId: number;
+  hardcoverUserBookId: number;
 }
 
 @Injectable()
@@ -444,6 +451,44 @@ export class HardcoverRepository {
       .where(eq(schema.bookFiles.id, bookFileId))
       .limit(1);
     return row?.bookId ?? null;
+  }
+
+  /**
+   * Completed, non-deleted Hardcover user-book attempt stamps in the given libraries.
+   * Origin is ignored on purpose: imports stay origin=hardcover, and Read elsewhere / BookOrbit
+   * switches may leave origin=manual/elsewhere while keeping the same external_id.
+   */
+  async findCompletedHardcoverUserBookAttempts(userId: number, accessibleLibraryIds: number[]): Promise<HardcoverCompletedUserBookAttempt[]> {
+    if (accessibleLibraryIds.length === 0) return [];
+
+    const rows = await this.db
+      .select({
+        bookId: schema.readingAttempts.bookId,
+        externalId: schema.readingAttempts.externalId,
+      })
+      .from(schema.readingAttempts)
+      .innerJoin(schema.books, eq(schema.books.id, schema.readingAttempts.bookId))
+      .where(
+        and(
+          eq(schema.readingAttempts.userId, userId),
+          eq(schema.readingAttempts.externalProvider, HARDCOVER_EXTERNAL_PROVIDER),
+          eq(schema.readingAttempts.outcome, 'completed'),
+          isNull(schema.readingAttempts.deletedAt),
+          isNotNull(schema.readingAttempts.bookId),
+          isNotNull(schema.readingAttempts.externalId),
+          inArray(schema.books.libraryId, accessibleLibraryIds),
+          eq(schema.books.status, 'present'),
+        ),
+      );
+
+    const attempts: HardcoverCompletedUserBookAttempt[] = [];
+    for (const row of rows) {
+      if (row.bookId == null || !row.externalId) continue;
+      const parsed = parseHardcoverUserBookExternalId(row.externalId);
+      if (!parsed) continue;
+      attempts.push({ bookId: row.bookId, hardcoverUserBookId: parsed.hardcoverUserBookId });
+    }
+    return attempts;
   }
 
   async findImportCandidateBooks(
