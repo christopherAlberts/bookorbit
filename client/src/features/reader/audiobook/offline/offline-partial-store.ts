@@ -133,17 +133,29 @@ export async function appendPartialChunk(input: AppendPartialChunkInput): Promis
   return next
 }
 
+function deleteByIndexCursor(index: IDBIndex, query: IDBValidKey | IDBKeyRange): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = index.openCursor(query)
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB cursor failed'))
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) {
+        resolve()
+        return
+      }
+      cursor.delete()
+      cursor.continue()
+    }
+  })
+}
+
 /** Drop durable chunks for one asset (cancel, corrupt restart, or after successful Cache commit). */
 export async function clearPartialAsset(bookId: number, assetId: string): Promise<void> {
   const db = await openOfflineDb()
   const tx = db.transaction([OFFLINE_PARTIAL_STORE.meta, OFFLINE_PARTIAL_STORE.chunks], 'readwrite')
   const metaStore = tx.objectStore(OFFLINE_PARTIAL_STORE.meta)
   const chunkStore = tx.objectStore(OFFLINE_PARTIAL_STORE.chunks)
-  const chunkIndex = chunkStore.index('byBookAsset')
-  const chunks = (await reqToPromise(chunkIndex.getAll([bookId, assetId]))) as OfflinePartialChunk[]
-  for (const chunk of chunks) {
-    await reqToPromise(chunkStore.delete(chunk.id))
-  }
+  await deleteByIndexCursor(chunkStore.index('byBookAsset'), [bookId, assetId])
   await reqToPromise(metaStore.delete(partialMetaId(bookId, assetId)))
   await txDone(tx)
 }
@@ -153,14 +165,8 @@ export async function clearAllPartialsForBook(bookId: number): Promise<void> {
   const tx = db.transaction([OFFLINE_PARTIAL_STORE.meta, OFFLINE_PARTIAL_STORE.chunks], 'readwrite')
   const metaStore = tx.objectStore(OFFLINE_PARTIAL_STORE.meta)
   const chunkStore = tx.objectStore(OFFLINE_PARTIAL_STORE.chunks)
-  const metas = (await reqToPromise(metaStore.index('byBook').getAll(bookId))) as OfflinePartialMeta[]
-  for (const meta of metas) {
-    await reqToPromise(metaStore.delete(meta.id))
-  }
-  const chunks = (await reqToPromise(chunkStore.index('byBook').getAll(bookId))) as OfflinePartialChunk[]
-  for (const chunk of chunks) {
-    await reqToPromise(chunkStore.delete(chunk.id))
-  }
+  await deleteByIndexCursor(metaStore.index('byBook'), bookId)
+  await deleteByIndexCursor(chunkStore.index('byBook'), bookId)
   await txDone(tx)
 }
 

@@ -211,6 +211,9 @@ vi.mock('@/i18n', () => ({
           return 'The offline download paused (for example after the screen locked or the network dropped). Progress is kept and it resumes automatically when the app is open and online again. You can also retry from Downloads.'
         }
         if (key === 'book.offline.quotaError') return 'Not enough browser storage to save this audiobook offline'
+        if (key === 'book.offline.quotaErrorAssembly') {
+          return 'Not enough free browser storage to finish this offline save. Assembly briefly needs about as much free space as the audiobook file itself.'
+        }
         if (key === 'book.offline.saveFailed') return 'Could not save this audiobook offline'
         return key
       },
@@ -343,10 +346,52 @@ describe('offline-storage', () => {
     partial.appendPartialChunk.mockClear()
     partial.clearPartialAsset.mockClear()
     partial.clearAllPartialsForBook.mockClear()
+    partial.appendPartialChunk.mockImplementation(async (input) => {
+      const id = `${input.bookId}:${input.assetId}`
+      const existing = partial.metas.get(id)
+      const bytesReceived = existing?.bytesReceived ?? 0
+      if (bytesReceived !== input.expectedOffset) {
+        throw new Error(`Partial offset mismatch for ${id}: durable=${bytesReceived} expected=${input.expectedOffset}`)
+      }
+      const chunkIndex = existing?.nextChunkIndex ?? 0
+      partial.chunks.set(`${input.bookId}:${input.assetId}:${chunkIndex}`, {
+        id: `${input.bookId}:${input.assetId}:${chunkIndex}`,
+        bookId: input.bookId,
+        assetId: input.assetId,
+        chunkIndex,
+        byteLength: input.blob.size,
+        blob: input.blob,
+      })
+      const next = {
+        id,
+        bookId: input.bookId,
+        assetId: input.assetId,
+        bytesReceived: bytesReceived + input.blob.size,
+        expectedSize: input.expectedSize !== undefined ? input.expectedSize : (existing?.expectedSize ?? null),
+        etag: input.etag !== undefined ? input.etag : (existing?.etag ?? null),
+        contentType: input.contentType !== undefined ? input.contentType : (existing?.contentType ?? null),
+        lastModified: input.lastModified !== undefined ? input.lastModified : (existing?.lastModified ?? null),
+        nextChunkIndex: chunkIndex + 1,
+        updatedAt: new Date().toISOString(),
+      }
+      partial.metas.set(id, next)
+      return next
+    })
     cacheStore.map.clear()
-    cacheStore.put.mockClear()
-    cacheStore.delete.mockClear()
-    cacheStore.match.mockClear()
+    cacheStore.put.mockReset()
+    cacheStore.delete.mockReset()
+    cacheStore.match.mockReset()
+    cacheStore.put.mockImplementation(async (key, response) => {
+      const headers = new Headers(response.headers)
+      const blob = await new Response(response.body).blob()
+      if (!headers.has('Content-Length')) headers.set('Content-Length', String(blob.size))
+      cacheStore.map.set(key, new Response(blob, { status: 200, statusText: 'OK', headers }))
+    })
+    cacheStore.delete.mockImplementation(async (key) => cacheStore.map.delete(key))
+    cacheStore.match.mockImplementation(async (key) => {
+      const hit = cacheStore.map.get(key)
+      return hit ? hit.clone() : undefined
+    })
     vi.stubGlobal('caches', {
       open: vi.fn<() => Promise<typeof cacheStore>>(async () => cacheStore),
     })
@@ -355,6 +400,7 @@ describe('offline-storage', () => {
       storage: {
         persisted: vi.fn<() => Promise<boolean>>(async () => false),
         persist: vi.fn<() => Promise<boolean>>(async () => true),
+        estimate: vi.fn<() => Promise<{ usage: number; quota: number }>>(async () => ({ usage: 0, quota: 1024 * 1024 * 1024 })),
       },
     })
     vi.resetModules()
@@ -1040,5 +1086,533 @@ describe('offline-storage', () => {
 
     expect(wakeLock.acquireOfflineSaveWakeLock).toHaveBeenCalled()
     expect(wakeLock.releaseOfflineSaveWakeLock).toHaveBeenCalled()
+  })
+
+  it('cancel during an active download awaits the run and prevents stale downloading checkpoints', async () => {
+    const secondChunk = { release: undefined as undefined | (() => void) }
+    const secondChunkGate = new Promise<void>((resolve) => {
+      secondChunk.release = resolve
+    })
+    const file = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])
+    let rangeCalls = 0
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      rangeCalls += 1
+      const range = new Headers(init?.headers).get('Range') ?? ''
+      const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+      const start = Number(match?.[1] ?? 0)
+      const end = Number(match?.[2] ?? start + 1)
+      if (rangeCalls >= 2) {
+        await Promise.race([
+          secondChunkGate,
+          new Promise<never>((_resolve, reject) => {
+            const signal = init?.signal
+            if (signal?.aborted) {
+              reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+              return
+            }
+            signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+          }),
+        ])
+      }
+      return rangeResponse(file.slice(start, end + 1), start, file.byteLength)
+    })
+
+    let current: Record<string, unknown> | undefined
+    db.putOfflineBook.mockImplementation(async (record) => {
+      current = { ...(record as object) }
+    })
+    db.getOfflineBook.mockImplementation(async () => current)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'm4b', durationMs: 1000, sizeBytes: 8, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, cancelOfflineDownload, __setOfflineDownloadChunkSizeForTests } = await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(2)
+    const pending = saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: single,
+      passwordProtected: false,
+    })
+
+    await vi.waitFor(() => expect(partial.metas.get('42:a1')?.bytesReceived).toBe(2))
+    await cancelOfflineDownload(42)
+    secondChunk.release?.()
+    await expect(pending).rejects.toMatchObject({ code: 'cancelled' })
+    expect(current?.status).toBe('cancelled')
+    expect(current?.downloadPhase).toBeNull()
+    const lastPut = db.putOfflineBook.mock.calls.at(-1)?.[0] as { status: string } | undefined
+    expect(lastPut?.status).toBe('cancelled')
+    expect(cacheStore.map.size).toBe(0)
+    expect(partial.metas.has('42:a1')).toBe(false)
+  })
+
+  it('remove during assembly deletes the book and rejects stale cache commits', async () => {
+    const file = new Uint8Array([1, 2, 3, 4])
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      const range = new Headers(init?.headers).get('Range') ?? ''
+      const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+      const start = Number(match?.[1] ?? 0)
+      const end = Number(match?.[2] ?? 3)
+      return rangeResponse(file.slice(start, end + 1), start, file.byteLength)
+    })
+
+    let current: Record<string, unknown> | undefined
+    db.putOfflineBook.mockImplementation(async (record) => {
+      current = { ...(record as object) }
+    })
+    db.getOfflineBook.mockImplementation(async () => current)
+    db.deleteOfflineBook.mockImplementation(async () => {
+      current = undefined
+    })
+
+    const assembly = {
+      releasePut: undefined as undefined | (() => void),
+      putStarted: undefined as undefined | (() => void),
+    }
+    const putStartedGate = new Promise<void>((resolve) => {
+      assembly.putStarted = resolve
+    })
+    const putGate = new Promise<void>((resolve) => {
+      assembly.releasePut = resolve
+    })
+    cacheStore.put.mockImplementation(async (key, response) => {
+      assembly.putStarted?.()
+      await putGate
+      const headers = new Headers(response.headers)
+      const blob = await new Response(response.body).blob()
+      if (!headers.has('Content-Length')) headers.set('Content-Length', String(blob.size))
+      cacheStore.map.set(key, new Response(blob, { status: 200, statusText: 'OK', headers }))
+    })
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'm4b', durationMs: 1000, sizeBytes: 4, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, removeOfflineAudiobook, OfflineStorageError, __setOfflineDownloadChunkSizeForTests } =
+      await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(4)
+    const pending = saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: single,
+      passwordProtected: false,
+    })
+
+    await putStartedGate
+    // remove sets externalAction synchronously, then awaits run.done; release assembly so the stale run can exit.
+    const removePromise = removeOfflineAudiobook(42)
+    assembly.releasePut?.()
+    await expect(pending).rejects.toBeInstanceOf(OfflineStorageError)
+    await removePromise
+    expect(current).toBeUndefined()
+    expect(db.deleteOfflineBook).toHaveBeenCalledWith(42)
+    expect(cacheStore.map.size).toBe(0)
+  })
+
+  it('retry after cancel starts a fresh generation that can complete', async () => {
+    let cancelOnce = true
+    const file = new Uint8Array([9, 8, 7, 6])
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      if (cancelOnce) {
+        const signal = init?.signal
+        await new Promise<never>((_resolve, reject) => {
+          if (signal?.aborted) {
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+            return
+          }
+          signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), {
+            once: true,
+          })
+        })
+      }
+      const range = new Headers(init?.headers).get('Range') ?? ''
+      const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+      const start = Number(match?.[1] ?? 0)
+      const end = Number(match?.[2] ?? 3)
+      return rangeResponse(file.slice(start, end + 1), start, file.byteLength)
+    })
+
+    let current: Record<string, unknown> | undefined
+    db.putOfflineBook.mockImplementation(async (record) => {
+      current = { ...(record as object) }
+    })
+    db.getOfflineBook.mockImplementation(async () => current)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'm4b', durationMs: 1000, sizeBytes: 4, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, cancelOfflineDownload, OfflineStorageError, __setOfflineDownloadChunkSizeForTests } =
+      await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(4)
+
+    const first = saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: single,
+      passwordProtected: false,
+    })
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalled())
+    await cancelOfflineDownload(42)
+    await expect(first).rejects.toBeInstanceOf(OfflineStorageError)
+    expect(current?.status).toBe('cancelled')
+
+    cancelOnce = false
+    const second = await saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: single,
+      passwordProtected: false,
+    })
+    expect(second.status).toBe('ready')
+    expect(cacheStore.map.has('/api/v1/audiobooks/42/assets/a1/content')).toBe(true)
+  })
+
+  it('falls back to a full 200 body when the server ignores Range', async () => {
+    const file = new Uint8Array([1, 2, 3, 4])
+    apiMock.mockImplementation(async (url: string) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      const copy = Uint8Array.from(file)
+      return new Response(copy.buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': String(copy.byteLength),
+          ETag: '"full"',
+        },
+      })
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+    db.getOfflineBook.mockResolvedValue(undefined)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'mp3', durationMs: 1000, sizeBytes: 4, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, __setOfflineDownloadChunkSizeForTests } = await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(2)
+    const record = await saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: single,
+      passwordProtected: false,
+    })
+    expect(record.status).toBe('ready')
+    expect(partial.appendPartialChunk).toHaveBeenCalled()
+    expect(cacheStore.map.has('/api/v1/audiobooks/42/assets/a1/content')).toBe(true)
+  })
+
+  it('treats an If-Range mismatch 200 as a full restart and still completes', async () => {
+    const file = new Uint8Array([1, 2, 3, 4, 5, 6])
+    await partial.appendPartialChunk({
+      bookId: 42,
+      assetId: 'a1',
+      expectedOffset: 0,
+      blob: new Blob([new Uint8Array([1, 2])]),
+      expectedSize: 6,
+      etag: '"old-etag"',
+      contentType: 'audio/mpeg',
+    })
+
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      const ifRange = new Headers(init?.headers).get('If-Range')
+      expect(ifRange).toBe('"old-etag"')
+      // Server validates If-Range against a new validator and returns the full entity.
+      const copy = Uint8Array.from(file)
+      return new Response(copy.buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': String(copy.byteLength),
+          ETag: '"new-etag"',
+        },
+      })
+    })
+
+    let current: Record<string, unknown> | undefined = {
+      bookId: 42,
+      userId: 7,
+      libraryId: 9,
+      passwordProtected: false,
+      title: 'Dune',
+      authors: ['Herbert'],
+      narrators: [],
+      hasCover: false,
+      manifest: {
+        ...manifest(),
+        assets: [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'mp3', durationMs: 1000, sizeBytes: 6, etag: 'e1' }],
+        book: { id: 42, title: 'Dune', authors: ['Herbert'], narrators: [], hasCover: false },
+      },
+      card: { id: 42, files: [], authors: ['Herbert'], genres: [], tags: [], lockedFields: [], customMetadata: [] },
+      status: 'downloading',
+      downloadPhase: 'paused',
+      progress: 33,
+      bytesTotal: 6,
+      bytesDownloaded: 2,
+      partialOffsets: { a1: 2 },
+      errorMessage: null,
+      savedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    db.putOfflineBook.mockImplementation(async (record) => {
+      current = { ...(record as object) }
+    })
+    db.getOfflineBook.mockImplementation(async () => current)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'mp3', durationMs: 1000, sizeBytes: 6, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, __setOfflineDownloadChunkSizeForTests } = await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(2)
+    const record = await saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: single,
+      passwordProtected: false,
+    })
+    expect(record.status).toBe('ready')
+    expect(partial.clearPartialAsset).toHaveBeenCalled()
+    expect(cacheStore.map.get('/api/v1/audiobooks/42/assets/a1/content')).toBeTruthy()
+  })
+
+  it('caps restarts after repeated HTTP 416 responses', async () => {
+    apiMock.mockImplementation(async (url: string) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */4' } })
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+    db.getOfflineBook.mockResolvedValue(undefined)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'mp3', durationMs: 1000, sizeBytes: 4, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, OfflineStorageError, __setOfflineDownloadChunkSizeForTests } = await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(2)
+    await expect(
+      saveAudiobookOffline({
+        userId: 7,
+        detail: book,
+        manifest: single,
+        passwordProtected: false,
+      }),
+    ).rejects.toBeInstanceOf(OfflineStorageError)
+    // Initial attempt + capped restarts (MAX_RANGE_RESTARTS = 3) => at most 4 range GETs.
+    expect(apiMock.mock.calls.filter((call) => String(call[0]).includes('/content')).length).toBeLessThanOrEqual(4)
+  })
+
+  it('rejects a truncated 200 whose body is shorter than Content-Length', async () => {
+    apiMock.mockImplementation(async (url: string) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      const copy = new Uint8Array([1, 2])
+      return new Response(copy.buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': '8',
+          ETag: '"trunc"',
+        },
+      })
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+    db.getOfflineBook.mockResolvedValue(undefined)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'mp3', durationMs: 1000, sizeBytes: 8, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, OfflineStorageError, __setOfflineDownloadChunkSizeForTests } = await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(2)
+    await expect(
+      saveAudiobookOffline({
+        userId: 7,
+        detail: book,
+        manifest: single,
+        passwordProtected: false,
+      }),
+    ).rejects.toBeInstanceOf(OfflineStorageError)
+    expect(cacheStore.map.has('/api/v1/audiobooks/42/assets/a1/content')).toBe(false)
+  })
+
+  it('rejects assembled files whose durable byte total does not match the expected size', async () => {
+    const file = new Uint8Array([1, 2, 3, 4])
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      const range = new Headers(init?.headers).get('Range') ?? ''
+      const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+      const start = Number(match?.[1] ?? 0)
+      const end = Number(match?.[2] ?? 3)
+      return rangeResponse(file.slice(start, end + 1), start, file.byteLength)
+    })
+    // Corrupt the durable total right before commit by lying about expectedSize on the last append.
+    const originalAppend = partial.appendPartialChunk.getMockImplementation()!
+    partial.appendPartialChunk.mockImplementation(async (input) => {
+      const meta = await originalAppend(input)
+      if (meta.bytesReceived >= 4) {
+        meta.expectedSize = 99
+        partial.metas.set(`${input.bookId}:${input.assetId}`, meta)
+      }
+      return meta
+    })
+    db.putOfflineBook.mockResolvedValue(undefined)
+    db.getOfflineBook.mockResolvedValue(undefined)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'mp3', durationMs: 1000, sizeBytes: 4, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, OfflineStorageError, __setOfflineDownloadChunkSizeForTests } = await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(4)
+    await expect(
+      saveAudiobookOffline({
+        userId: 7,
+        detail: book,
+        manifest: single,
+        passwordProtected: false,
+      }),
+    ).rejects.toBeInstanceOf(OfflineStorageError)
+    expect(cacheStore.map.has('/api/v1/audiobooks/42/assets/a1/content')).toBe(false)
+  })
+
+  it('queues a third download while two are active', async () => {
+    const blockers: Array<() => void> = []
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      await new Promise<void>((resolve, reject) => {
+        blockers.push(resolve)
+        const signal = init?.signal
+        if (signal?.aborted) {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          return
+        }
+        signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+      })
+      return rangeResponse(new Uint8Array([1, 2, 3, 4]), 0, 4)
+    })
+
+    const records = new Map<number, Record<string, unknown>>()
+    db.putOfflineBook.mockImplementation(async (record) => {
+      const row = record as { bookId: number }
+      records.set(row.bookId, { ...(record as object) })
+    })
+    db.getOfflineBook.mockImplementation(async (bookId: number) => records.get(bookId))
+
+    const { saveAudiobookOffline, __setOfflineDownloadChunkSizeForTests } = await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(4)
+
+    const makeBook = (id: number) => {
+      const single = manifest(id)
+      single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'mp3', durationMs: 1000, sizeBytes: 4, etag: 'e1' }]
+      single.book.hasCover = false
+      const book = detail(id)
+      book.coverSource = null
+      return { single, book }
+    }
+
+    const one = makeBook(101)
+    const two = makeBook(102)
+    const three = makeBook(103)
+    const p1 = saveAudiobookOffline({ userId: 7, detail: one.book, manifest: one.single, passwordProtected: false })
+    const p2 = saveAudiobookOffline({ userId: 7, detail: two.book, manifest: two.single, passwordProtected: false })
+    const p3 = saveAudiobookOffline({ userId: 7, detail: three.book, manifest: three.single, passwordProtected: false })
+
+    await vi.waitFor(() => expect(records.get(103)?.downloadPhase).toBe('queued'))
+    expect(blockers.length).toBe(2)
+
+    // Unblock active downloads; the queued book should start and finish.
+    const releaseAll = () => {
+      while (blockers.length > 0) {
+        const release = blockers.shift()
+        release?.()
+      }
+    }
+    releaseAll()
+    await vi.waitFor(() => expect(blockers.length).toBeGreaterThan(0))
+    releaseAll()
+    await Promise.all([p1, p2, p3])
+    expect(records.get(103)?.status).toBe('ready')
+  })
+
+  it('does not auto-resume terminal error or quota failures on visibility changes', async () => {
+    const listeners = new Map<string, Set<() => void>>()
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: (type: string, handler: () => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type)!.add(handler)
+      },
+      removeEventListener: (type: string, handler: () => void) => {
+        listeners.get(type)?.delete(handler)
+      },
+    })
+    vi.stubGlobal('window', {
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })
+
+    db.listOfflineBooks.mockResolvedValue([
+      {
+        bookId: 77,
+        userId: 7,
+        status: 'error',
+        downloadPhase: 'failed',
+        passwordProtected: false,
+        errorMessage: 'quota',
+        manifest: manifest(77),
+        card: { id: 77, files: [], authors: [], genres: [], tags: [], lockedFields: [], customMetadata: [] },
+        title: 'X',
+        authors: [],
+        narrators: [],
+        hasCover: false,
+        libraryId: 1,
+        progress: 0,
+        bytesTotal: 4,
+        bytesDownloaded: 0,
+        partialOffsets: {},
+        savedAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ])
+    db.getOfflineBook.mockResolvedValue(undefined)
+
+    const { bindOfflineDownloadAutoResume } = await import('../offline-storage')
+    const stop = bindOfflineDownloadAutoResume(() => 7)
+    for (const handler of listeners.get('visibilitychange') ?? []) handler()
+    await Promise.resolve()
+    expect(apiMock).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it('classifies quota failures by DOMException name/code, not English text', async () => {
+    const { classifyOfflineDownloadError } = await import('../offline-storage')
+    const byName = Object.assign(new Error('Speicher voll'), { name: 'QuotaExceededError' })
+    expect(classifyOfflineDownloadError(byName).code).toBe('quota')
+    const byCode = Object.assign(new Error('anything'), { name: 'Error', code: 22 })
+    expect(classifyOfflineDownloadError(byCode).code).toBe('quota')
+    const byMessageOnly = new Error('Not enough browser storage to save this audiobook offline')
+    expect(classifyOfflineDownloadError(byMessageOnly).code).toBe('unknown')
   })
 })

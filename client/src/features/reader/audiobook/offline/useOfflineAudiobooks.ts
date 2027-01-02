@@ -1,6 +1,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import type { AudiobookManifest, BookDetail, OfflineAudiobookRecord, OfflineAudiobookStorageSummary, OfflineDownloadPhase } from '@bookorbit/types'
 import { useAuth } from '@/features/auth/composables/useAuth'
+import { usePrivateLibraryUnlock } from '@/features/auth/composables/usePrivateLibraryUnlock'
 import { useLibraries } from '@/features/library/composables/useLibraries'
 import {
   bindOfflineDownloadAutoResume,
@@ -98,6 +99,7 @@ function ensureSubscriptions(userId: number) {
 export function useOfflineAudiobooks() {
   const { user } = useAuth()
   const { libraries } = useLibraries()
+  const { unlocked: privateLibrariesUnlocked } = usePrivateLibraryUnlock()
 
   const userId = computed(() => user.value?.id ?? null)
 
@@ -106,6 +108,12 @@ export function useOfflineAudiobooks() {
     for (const record of records.value) map.set(record.bookId, record)
     return map
   })
+
+  /** Hide password-protected library books unless the private library is currently unlocked. */
+  function isVisibleOfflineRecord(record: OfflineAudiobookRecord): boolean {
+    if (!record.passwordProtected) return true
+    return privateLibrariesUnlocked.value
+  }
 
   /** Ready downloads visible on the dashboard (always hide password-protected libraries). */
   const dashboardReadyBooks = computed(() => {
@@ -122,6 +130,7 @@ export function useOfflineAudiobooks() {
 
   const activeDownloads = computed(() =>
     records.value.filter((record) => {
+      if (!isVisibleOfflineRecord(record)) return false
       const phase = derivePhase(record)
       return (
         record.status === 'downloading' ||
@@ -140,7 +149,7 @@ export function useOfflineAudiobooks() {
 
   const activeDownloadCount = computed(() => inProgressDownloads.value.length)
 
-  const savedOfflineBooks = computed(() => records.value.filter((record) => record.status === 'ready'))
+  const savedOfflineBooks = computed(() => records.value.filter((record) => record.status === 'ready' && isVisibleOfflineRecord(record)))
 
   function statusFor(bookId: number): OfflineAudiobookRecord | undefined {
     return byBookId.value.get(bookId)

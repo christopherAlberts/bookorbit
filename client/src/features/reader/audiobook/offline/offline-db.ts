@@ -56,9 +56,20 @@ export function openOfflineDb(): Promise<IDBDatabase> {
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION)
     request.onerror = () => reject(request.error ?? new Error('Failed to open offline IndexedDB'))
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      const db = request.result
+      // Another tab may request a higher version; close so the upgrade is not blocked forever.
+      db.onversionchange = () => {
+        db.close()
+        dbPromise = null
+      }
+      resolve(db)
+    }
     request.onupgradeneeded = () => {
       ensureOfflineStores(request.result)
+    }
+    request.onblocked = () => {
+      // Keep waiting; onversionchange in other connections should close them.
     }
   })
   return dbPromise

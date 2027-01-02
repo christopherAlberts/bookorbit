@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { Download } from '@lucide/vue'
 import { useSidebar } from '@/components/ui/sidebar'
 import { useOfflineAudiobooks } from './useOfflineAudiobooks'
 import { useOfflineDownloadsUi } from './useOfflineDownloadsUi'
 
 /**
- * Compact floating indicator for phones on pages that hide MobileShellBar (title-row routes).
- * Desktop and pages with the shell bar already expose OfflineDownloadsTrigger.
+ * Compact floating entry for phones on pages that hide MobileShellBar (title-row routes).
+ * Pages that already show the shell bar must not get a second Downloads button.
  */
 const { t } = useI18n()
+const route = useRoute()
 const { isMobile } = useSidebar()
 const { openDownloads } = useOfflineDownloadsUi()
 const { activeDownloadCount } = useOfflineAudiobooks()
 
-const visible = computed(() => isMobile.value && activeDownloadCount.value > 0)
+const visible = computed(() => isMobile.value && route.meta.titleRow === true)
 
 function handleOpen() {
   openDownloads()
@@ -32,6 +34,6 @@ function handleOpen() {
     @click="handleOpen"
   >
     <Download :size="16" aria-hidden="true" />
-    <span class="tabular-nums">{{ activeDownloadCount > 99 ? '99+' : activeDownloadCount }}</span>
+    <span v-if="activeDownloadCount > 0" class="tabular-nums">{{ activeDownloadCount > 99 ? '99+' : activeDownloadCount }}</span>
   </button>
 </template>
