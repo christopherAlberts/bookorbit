@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  attemptIsElsewhere,
-  isInAppCompletedAttemptOrigin,
-  targetOriginForRead,
-} from './reading-elsewhere';
+import { attemptIsElsewhere, isInAppCompletedAttemptOrigin, targetOriginForRead } from './reading-elsewhere';
 
 describe('reading elsewhere helpers', () => {
   it('treats elsewhere and leftover hardcover origins as Read elsewhere', () => {
