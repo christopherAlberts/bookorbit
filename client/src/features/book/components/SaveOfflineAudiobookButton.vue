@@ -42,7 +42,17 @@ const sizeLabel = computed(() => {
   if (bytes == null || bytes <= 0) return null
   return formatBytes(bytes)
 })
+const downloadPhase = computed(() => record.value?.downloadPhase ?? null)
+const isPausedOrWaiting = computed(() => downloadPhase.value === 'paused' || downloadPhase.value === 'waiting')
+const isActivelySaving = computed(() => {
+  const status = record.value?.status
+  if (status !== 'downloading' && status !== 'pending') return false
+  return !isPausedOrWaiting.value
+})
 const savingLabel = computed(() => {
+  if (downloadPhase.value === 'paused') return t('book.offline.downloads.phasePaused')
+  if (downloadPhase.value === 'waiting') return t('book.offline.downloads.phaseWaiting')
+  if (downloadPhase.value === 'queued') return t('book.offline.downloads.phaseQueued')
   const percent = progressPercent.value
   const downloaded = bytesDownloaded.value
   const total = bytesTotal.value
@@ -145,11 +155,24 @@ async function handleRemove() {
     <div v-else-if="record?.status === 'downloading' || record?.status === 'pending'" class="flex flex-col gap-1.5">
       <div class="flex gap-2">
         <button
+          v-if="isPausedOrWaiting"
+          type="button"
+          class="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border border-input bg-background text-sm hover:bg-muted transition-colors disabled:opacity-50"
+          :disabled="busy"
+          :aria-label="t('book.offline.retry')"
+          @click="handleSave"
+        >
+          <HardDriveDownload class="size-3.5" aria-hidden="true" />
+          <span class="truncate">{{ savingLabel }}</span>
+        </button>
+        <button
+          v-else
           type="button"
           class="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border border-input bg-background text-sm"
           disabled
         >
-          <Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
+          <Loader2 v-if="isActivelySaving" class="size-3.5 animate-spin" aria-hidden="true" />
+          <HardDriveDownload v-else class="size-3.5" aria-hidden="true" />
           <span class="truncate">{{ savingLabel }}</span>
         </button>
         <button

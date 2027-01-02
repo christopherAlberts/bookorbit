@@ -98,9 +98,7 @@ describe('DashboardRepository', () => {
     expect(whereSql).not.toContain('"user_book_status"."source" = $');
     expect(whereSql).toMatch(/exists \( select 1 from "reading_attempts"/);
     expect(whereSql).toContain(`"reading_attempts"."outcome" = 'completed'`);
-    expect(whereSql).toContain(
-      `"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration', 'manual')`,
-    );
+    expect(whereSql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration', 'manual')`);
     expect(whereSql).toContain('order by coalesce(latest.ended_on, latest.started_on) desc nulls last, latest.id desc');
     expect(whereSql).not.toContain('"hardcover_book_state"');
     expect(listChain.orderBy).toHaveBeenCalledTimes(1);
@@ -121,9 +119,7 @@ describe('DashboardRepository', () => {
     const whereQuery = new PgDialect().sqlToQuery(countChain.where.mock.calls[0]?.[0] as SQL);
     expect(whereQuery.params).toEqual(expect.arrayContaining([2, 'present', 'read']));
     expect(whereSql).toMatch(/exists \( select 1 from "reading_attempts"/);
-    expect(whereSql).toContain(
-      `"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration', 'manual')`,
-    );
+    expect(whereSql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration', 'manual')`);
     expect(whereSql).toContain('order by coalesce(latest.ended_on, latest.started_on) desc nulls last, latest.id desc');
     expect(whereSql).not.toContain('"user_book_status"."source"');
     expect(readingAttempts).toBeTruthy();
@@ -185,9 +181,7 @@ describe('DashboardRepository', () => {
 
     const { sql } = queries[0]!;
     expect(sql).toContain(`"reading_attempts"."origin" in ('manual', 'elsewhere')`);
-    expect(sql).toContain(
-      `("reading_attempts"."external_provider" is null or "reading_attempts"."external_provider" <> 'hardcover')`,
-    );
+    expect(sql).toContain(`("reading_attempts"."external_provider" is null or "reading_attempts"."external_provider" <> 'hardcover')`);
     expect(sql).toContain(`"reading_attempts"."origin" in ('bookorbit', 'kobo', 'koreader', 'migration')`);
     expect(sql).toContain('"hardcover_book_state"."last_synced_status" = \'read\'');
   });

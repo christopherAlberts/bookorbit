@@ -12,6 +12,8 @@ import { useShellGlowAnchor } from '@/composables/useShellGlowAnchor'
 import { useShellServices } from '@/composables/useShellServices'
 import { useThemeStore } from '@/stores/theme'
 import { usePrivateLibraryUnlock } from '@/features/auth/composables/usePrivateLibraryUnlock'
+import OfflineDownloadsSheet from '@/features/reader/audiobook/offline/OfflineDownloadsSheet.vue'
+import OfflineDownloadsMobileIndicator from '@/features/reader/audiobook/offline/OfflineDownloadsMobileIndicator.vue'
 
 const route = useRoute()
 const themeStore = useThemeStore()
@@ -86,6 +88,8 @@ const viewKey = computed(() => {
     <BookMetadataFetchWidget :hide-book-card="route.name === 'settings-metadata-auto-fetch'" />
     <CommandPalette />
     <PrivateLibraryUnlockDialog :open="dialogOpen" @unlocked="handleDialogUnlocked" @close="handleDialogClose" />
+    <OfflineDownloadsSheet />
+    <OfflineDownloadsMobileIndicator />
   </SidebarProvider>
 </template>
 

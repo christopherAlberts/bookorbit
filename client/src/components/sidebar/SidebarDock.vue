@@ -24,6 +24,7 @@ import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { usePrivateLibraryUnlock } from '@/features/auth/composables/usePrivateLibraryUnlock'
 import { useLibraries } from '@/features/library/composables/useLibraries'
 import NotificationSheet from '@/features/notifications/components/NotificationSheet.vue'
+import OfflineDownloadsTrigger from '@/features/reader/audiobook/offline/OfflineDownloadsTrigger.vue'
 import { useWhatsNew } from '@/features/whats-new/composables/useWhatsNew'
 import { useThemeStore } from '@/stores/theme'
 
@@ -161,6 +162,7 @@ function handleLogout() {
       </DropdownMenu>
 
       <div class="ms-auto flex min-w-0 items-center gap-(--dock-gap) group-data-[collapsible=icon]:contents">
+        <OfflineDownloadsTrigger :icon-radius-class="iconRadiusClass" />
         <NotificationSheet v-if="canAccessNotifications" :icon-radius-class="iconRadiusClass" />
 
         <Tooltip>

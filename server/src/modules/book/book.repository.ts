@@ -1022,9 +1022,7 @@ export class BookRepository {
         desc(readingAttempts.id),
       );
     const elsewhereIds = new Set(
-      elsewhereRows
-        .filter((row) => row.bookId != null && isElsewhereReadingAttemptOrigin(row.origin))
-        .map((row) => row.bookId!),
+      elsewhereRows.filter((row) => row.bookId != null && isElsewhereReadingAttemptOrigin(row.origin)).map((row) => row.bookId!),
     );
     return statusRows.map((row) => ({ ...row, elsewhere: row.status === 'read' && elsewhereIds.has(row.bookId) }));
   }

@@ -2,7 +2,8 @@ import type { OfflineAudiobookRecord, OfflineListeningHistoryItem, OfflinePlayba
 import { toCloneable } from './cloneable'
 
 const DB_NAME = 'bookorbit-audiobook-offline'
-const DB_VERSION = 1
+/** v2 adds durable partial download chunk stores for byte-level resume. */
+const DB_VERSION = 2
 
 export { toCloneable } from './cloneable'
 
@@ -10,13 +11,43 @@ export const OFFLINE_STORE = {
   books: 'books',
   progressQueue: 'progressQueue',
   listeningHistoryQueue: 'listeningHistoryQueue',
+  partialMeta: 'partialMeta',
+  partialChunks: 'partialChunks',
 } as const
 
 type StoreName = (typeof OFFLINE_STORE)[keyof typeof OFFLINE_STORE]
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
-function openDb(): Promise<IDBDatabase> {
+function ensureOfflineStores(db: IDBDatabase): void {
+  if (!db.objectStoreNames.contains(OFFLINE_STORE.books)) {
+    const books = db.createObjectStore(OFFLINE_STORE.books, { keyPath: 'bookId' })
+    books.createIndex('byUser', 'userId', { unique: false })
+    books.createIndex('byUserStatus', ['userId', 'status'], { unique: false })
+  }
+  if (!db.objectStoreNames.contains(OFFLINE_STORE.progressQueue)) {
+    const progress = db.createObjectStore(OFFLINE_STORE.progressQueue, { keyPath: 'id' })
+    progress.createIndex('byUser', 'userId', { unique: false })
+    progress.createIndex('byBook', 'bookId', { unique: false })
+  }
+  if (!db.objectStoreNames.contains(OFFLINE_STORE.listeningHistoryQueue)) {
+    const history = db.createObjectStore(OFFLINE_STORE.listeningHistoryQueue, { keyPath: 'id' })
+    history.createIndex('byUser', 'userId', { unique: false })
+    history.createIndex('byBook', 'bookId', { unique: false })
+  }
+  if (!db.objectStoreNames.contains(OFFLINE_STORE.partialMeta)) {
+    const meta = db.createObjectStore(OFFLINE_STORE.partialMeta, { keyPath: 'id' })
+    meta.createIndex('byBook', 'bookId', { unique: false })
+    meta.createIndex('byBookAsset', ['bookId', 'assetId'], { unique: true })
+  }
+  if (!db.objectStoreNames.contains(OFFLINE_STORE.partialChunks)) {
+    const chunks = db.createObjectStore(OFFLINE_STORE.partialChunks, { keyPath: 'id' })
+    chunks.createIndex('byBook', 'bookId', { unique: false })
+    chunks.createIndex('byBookAsset', ['bookId', 'assetId'], { unique: false })
+  }
+}
+
+export function openOfflineDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
   dbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
@@ -25,24 +56,20 @@ function openDb(): Promise<IDBDatabase> {
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION)
     request.onerror = () => reject(request.error ?? new Error('Failed to open offline IndexedDB'))
-    request.onsuccess = () => resolve(request.result)
-    request.onupgradeneeded = () => {
+    request.onsuccess = () => {
       const db = request.result
-      if (!db.objectStoreNames.contains(OFFLINE_STORE.books)) {
-        const books = db.createObjectStore(OFFLINE_STORE.books, { keyPath: 'bookId' })
-        books.createIndex('byUser', 'userId', { unique: false })
-        books.createIndex('byUserStatus', ['userId', 'status'], { unique: false })
+      // Another tab may request a higher version; close so the upgrade is not blocked forever.
+      db.onversionchange = () => {
+        db.close()
+        dbPromise = null
       }
-      if (!db.objectStoreNames.contains(OFFLINE_STORE.progressQueue)) {
-        const progress = db.createObjectStore(OFFLINE_STORE.progressQueue, { keyPath: 'id' })
-        progress.createIndex('byUser', 'userId', { unique: false })
-        progress.createIndex('byBook', 'bookId', { unique: false })
-      }
-      if (!db.objectStoreNames.contains(OFFLINE_STORE.listeningHistoryQueue)) {
-        const history = db.createObjectStore(OFFLINE_STORE.listeningHistoryQueue, { keyPath: 'id' })
-        history.createIndex('byUser', 'userId', { unique: false })
-        history.createIndex('byBook', 'bookId', { unique: false })
-      }
+      resolve(db)
+    }
+    request.onupgradeneeded = () => {
+      ensureOfflineStores(request.result)
+    }
+    request.onblocked = () => {
+      // Keep waiting; onversionchange in other connections should close them.
     }
   })
   return dbPromise
@@ -69,7 +96,7 @@ function txDone(tx: IDBTransaction): Promise<void> {
 }
 
 async function withStore<T>(storeName: StoreName, mode: IDBTransactionMode, run: (store: IDBObjectStore) => Promise<T>): Promise<T> {
-  const db = await openDb()
+  const db = await openOfflineDb()
   const tx = db.transaction(storeName, mode)
   const store = tx.objectStore(storeName)
   const result = await run(store)
@@ -179,3 +206,5 @@ export async function upsertProgressByOperationId(item: OfflinePlaybackProgressI
     await reqToPromise(store.put(plain))
   })
 }
+
+export { reqToPromise, txDone }

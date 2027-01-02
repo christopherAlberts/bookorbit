@@ -1,15 +1,19 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import type { AudiobookManifest, BookDetail, OfflineAudiobookRecord, OfflineAudiobookStorageSummary } from '@bookorbit/types'
+import type { AudiobookManifest, BookDetail, OfflineAudiobookRecord, OfflineAudiobookStorageSummary, OfflineDownloadPhase } from '@bookorbit/types'
 import { useAuth } from '@/features/auth/composables/useAuth'
+import { usePrivateLibraryUnlock } from '@/features/auth/composables/usePrivateLibraryUnlock'
 import { useLibraries } from '@/features/library/composables/useLibraries'
 import {
+  bindOfflineDownloadAutoResume,
   cancelOfflineDownload,
   getOfflineRecord,
   getOfflineStorageSummary,
+  isOfflineDownloadActive,
   listDeviceOfflineBooks,
   listDeviceReadyOfflineBooks,
   onOfflineDownloadProgress,
   removeOfflineAudiobook,
+  resumeOfflineAudiobookFromRecord,
   saveAudiobookOffline,
   type OfflineDownloadProgress,
 } from './offline-storage'
@@ -21,12 +25,32 @@ const loading = ref(false)
 let hydratedUserId: number | null = null
 let syncUnbind: (() => void) | null = null
 let progressUnbind: (() => void) | null = null
+let autoResumeUnbind: (() => void) | null = null
 let subscriberCount = 0
+
+function derivePhase(record: OfflineAudiobookRecord): OfflineDownloadPhase | null {
+  const stored = record.downloadPhase
+  const active = isOfflineDownloadActive(record.bookId)
+  // A 'downloading'/'queued' row with no live run in this tab is leftover from a kill/reload.
+  if ((stored === 'downloading' || stored === 'queued') && !active) {
+    return stored === 'queued' ? 'queued' : 'paused'
+  }
+  if (stored) return stored
+  if (record.status === 'downloading' || record.status === 'pending') {
+    return active ? 'downloading' : 'paused'
+  }
+  if (record.status === 'error') return 'failed'
+  return null
+}
 
 async function refreshForUser(userId: number): Promise<void> {
   loading.value = true
   try {
-    records.value = await listDeviceOfflineBooks(userId)
+    const rows = await listDeviceOfflineBooks(userId)
+    records.value = rows.map((row) => ({
+      ...row,
+      downloadPhase: derivePhase(row),
+    }))
     summary.value = await getOfflineStorageSummary(userId)
   } finally {
     loading.value = false
@@ -34,11 +58,13 @@ async function refreshForUser(userId: number): Promise<void> {
 }
 
 function ensureSubscriptions(userId: number) {
-  if (hydratedUserId === userId && syncUnbind && progressUnbind) return
+  if (hydratedUserId === userId && syncUnbind && progressUnbind && autoResumeUnbind) return
   syncUnbind?.()
   progressUnbind?.()
+  autoResumeUnbind?.()
   hydratedUserId = userId
   syncUnbind = bindOfflineSyncFlush(() => userId)
+  autoResumeUnbind = bindOfflineDownloadAutoResume(() => userId)
   progressUnbind = onOfflineDownloadProgress((update: OfflineDownloadProgress) => {
     const current = records.value
     const index = current.findIndex((row) => row.bookId === update.bookId)
@@ -48,6 +74,7 @@ function ensureSubscriptions(userId: number) {
       next[index] = {
         ...prev,
         status: update.status,
+        downloadPhase: update.downloadPhase !== undefined ? update.downloadPhase : prev.downloadPhase,
         progress: update.progress,
         bytesDownloaded: update.bytesDownloaded,
         bytesTotal: update.bytesTotal,
@@ -57,7 +84,7 @@ function ensureSubscriptions(userId: number) {
       summary.value = {
         bookCount: next.filter((book) => book.status === 'ready').length,
         bytesUsed: next
-          .filter((book) => book.status === 'ready' || book.status === 'downloading')
+          .filter((book) => book.status === 'ready' || book.status === 'downloading' || book.status === 'error')
           .reduce((sum, book) => sum + Math.max(0, book.bytesDownloaded), 0),
       }
     }
@@ -78,6 +105,7 @@ function ensureSubscriptions(userId: number) {
 export function useOfflineAudiobooks() {
   const { user } = useAuth()
   const { libraries } = useLibraries()
+  const { unlocked: privateLibrariesUnlocked } = usePrivateLibraryUnlock()
 
   const userId = computed(() => user.value?.id ?? null)
 
@@ -86,6 +114,12 @@ export function useOfflineAudiobooks() {
     for (const record of records.value) map.set(record.bookId, record)
     return map
   })
+
+  /** Hide password-protected library books unless the private library is currently unlocked. */
+  function isVisibleOfflineRecord(record: OfflineAudiobookRecord): boolean {
+    if (!record.passwordProtected) return true
+    return privateLibrariesUnlocked.value
+  }
 
   /** Ready downloads visible on the dashboard (always hide password-protected libraries). */
   const dashboardReadyBooks = computed(() => {
@@ -100,6 +134,29 @@ export function useOfflineAudiobooks() {
     }
   })
 
+  const activeDownloads = computed(() =>
+    records.value.filter((record) => {
+      if (!isVisibleOfflineRecord(record)) return false
+      const phase = derivePhase(record)
+      return (
+        record.status === 'downloading' ||
+        record.status === 'pending' ||
+        (record.status === 'error' && phase !== null) ||
+        phase === 'queued' ||
+        phase === 'paused' ||
+        phase === 'waiting' ||
+        phase === 'downloading' ||
+        phase === 'failed'
+      )
+    }),
+  )
+
+  const inProgressDownloads = computed(() => activeDownloads.value.filter((record) => record.status !== 'ready' && record.status !== 'cancelled'))
+
+  const activeDownloadCount = computed(() => inProgressDownloads.value.length)
+
+  const savedOfflineBooks = computed(() => records.value.filter((record) => record.status === 'ready' && isVisibleOfflineRecord(record)))
+
   function statusFor(bookId: number): OfflineAudiobookRecord | undefined {
     return byBookId.value.get(bookId)
   }
@@ -109,8 +166,17 @@ export function useOfflineAudiobooks() {
   }
 
   function isDownloading(bookId: number): boolean {
-    const status = statusFor(bookId)?.status
-    return status === 'downloading' || status === 'pending'
+    const record = statusFor(bookId)
+    if (!record) return false
+    const phase = derivePhase(record)
+    return (
+      record.status === 'downloading' ||
+      record.status === 'pending' ||
+      phase === 'downloading' ||
+      phase === 'paused' ||
+      phase === 'waiting' ||
+      phase === 'queued'
+    )
   }
 
   async function refresh(): Promise<void> {
@@ -144,6 +210,14 @@ export function useOfflineAudiobooks() {
     await refresh()
   }
 
+  async function retry(bookId: number): Promise<OfflineAudiobookRecord | undefined> {
+    const record = statusFor(bookId) ?? (await getOfflineRecord(bookId, userId.value))
+    if (!record) return undefined
+    const next = await resumeOfflineAudiobookFromRecord(record)
+    await refresh()
+    return next
+  }
+
   onMounted(() => {
     subscriberCount += 1
     const id = userId.value
@@ -155,8 +229,10 @@ export function useOfflineAudiobooks() {
     if (subscriberCount === 0) {
       syncUnbind?.()
       progressUnbind?.()
+      autoResumeUnbind?.()
       syncUnbind = null
       progressUnbind = null
+      autoResumeUnbind = null
       hydratedUserId = null
     }
   })
@@ -166,6 +242,10 @@ export function useOfflineAudiobooks() {
     summary,
     dashboardSummary,
     dashboardReadyBooks,
+    activeDownloads,
+    inProgressDownloads,
+    activeDownloadCount,
+    savedOfflineBooks,
     loading,
     byBookId,
     statusFor,
@@ -175,6 +255,7 @@ export function useOfflineAudiobooks() {
     save,
     cancel,
     remove,
+    retry,
     getOfflineRecord,
     listDeviceReadyOfflineBooks,
   }
