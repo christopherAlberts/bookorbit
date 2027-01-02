@@ -7579,9 +7579,22 @@
       "removeFailed": "Could not remove the offline copy",
       "saveFailed": "Could not save this audiobook offline",
       "quotaError": "Not enough browser storage to save this audiobook offline",
-      "downloadInterrupted": "The offline download was interrupted (for example, the network dropped or the screen locked). Keep the screen on and retry to continue from where it left off.",
+      "downloadInterrupted": "The offline download paused (for example after the screen locked or the network dropped). Progress is kept and it resumes automatically when the app is open and online again. You can also retry from Downloads.",
       "deviceStorageUsed": "Offline audiobooks on this device: {size}",
-      "cacheMissing": "Offline copy is missing from this device. Re-download the audiobook or stream online when you reconnect."
+      "cacheMissing": "Offline copy is missing from this device. Re-download the audiobook or stream online when you reconnect.",
+      "downloads": {
+        "title": "Downloads",
+        "description": "Offline audiobook downloads on this device",
+        "empty": "No offline audiobook downloads on this device yet",
+        "inProgress": "In progress",
+        "saved": "Saved on this device",
+        "openBook": "Open {title}",
+        "phaseQueued": "Queued",
+        "phaseDownloading": "Downloading",
+        "phasePaused": "Paused",
+        "phaseWaiting": "Waiting for connection",
+        "phaseFailed": "Failed"
+      }
     },
     "sort": {
       "moveUp": "Move up",

@@ -137,5 +137,4 @@ export function audiobookCoverCacheKey(bookId: number): string {
 export const OFFLINE_AUDIOBOOK_CACHE_NAME = 'bookorbit-audiobook-offline-v1'
 
 /** Clear message when Cache Storage was evicted but IndexedDB still says ready. */
-export const OFFLINE_COPY_MISSING_MESSAGE =
-  'Offline copy is missing from this device. Re-download the audiobook or stream online when you reconnect.'
+export const OFFLINE_COPY_MISSING_MESSAGE = 'Offline copy is missing from this device. Re-download the audiobook or stream online when you reconnect.'

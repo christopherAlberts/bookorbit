@@ -5,6 +5,7 @@ import type {
   OfflineAudiobookRecord,
   OfflineAudiobookStorageSummary,
   OfflineAudiobookStatus,
+  OfflineDownloadPhase,
 } from '@bookorbit/types'
 import { i18n } from '@/i18n'
 import { api, getValidToken, NetworkError } from '@/lib/api'
@@ -12,6 +13,16 @@ import { createUuid } from '@/lib/uuid'
 import { audiobookAssetCacheKey, audiobookCoverCacheKey, OFFLINE_AUDIOBOOK_CACHE_NAME } from './byte-range'
 import { deleteOfflineBook, getOfflineBook, listOfflineBooks, listReadyOfflineBooks, putOfflineBook } from './offline-db'
 import { kickOffPersistentStorageRequest } from './offline-persist-storage'
+import {
+  appendPartialChunk,
+  clearAllPartialsForBook,
+  clearPartialAsset,
+  getPartialMeta,
+  measurePartialBytesForBook,
+  parseContentRange,
+  streamPartialAsset,
+  type OfflinePartialMeta,
+} from './offline-partial-store'
 import { acquireOfflineSaveWakeLock, releaseOfflineSaveWakeLock } from './offline-wake-lock'
 
 export class OfflineStorageError extends Error {
@@ -27,6 +38,7 @@ export class OfflineStorageError extends Error {
 export type OfflineDownloadProgress = {
   bookId: number
   status: OfflineAudiobookStatus
+  downloadPhase?: OfflineDownloadPhase | null
   progress: number
   bytesDownloaded: number
   bytesTotal: number
@@ -40,9 +52,19 @@ const abortControllers = new Map<number, AbortController>()
 
 const PROGRESS_EMIT_MIN_MS = 100
 const TRANSIENT_RETRY_DELAYS_MS = [500, 1500, 3500] as const
+/** Default Range chunk size. Overridable in tests via `__setOfflineDownloadChunkSizeForTests`. */
+let downloadChunkSizeBytes = 2 * 1024 * 1024
 
 /** Headers safe to keep when reconstructing a Response for Cache Storage. */
 const CACHE_RESPONSE_HEADER_ALLOWLIST = new Set(['content-type', 'etag', 'last-modified', 'accept-ranges', 'cache-control'])
+
+export function __setOfflineDownloadChunkSizeForTests(size: number): void {
+  downloadChunkSizeBytes = Math.max(1, Math.floor(size))
+}
+
+export function __getOfflineDownloadChunkSizeForTests(): number {
+  return downloadChunkSizeBytes
+}
 
 function emit(update: OfflineDownloadProgress) {
   for (const listener of listeners) listener(update)
@@ -51,6 +73,10 @@ function emit(update: OfflineDownloadProgress) {
 export function onOfflineDownloadProgress(listener: ProgressListener): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
+}
+
+export function isOfflineDownloadActive(bookId: number): boolean {
+  return abortControllers.has(bookId)
 }
 
 async function openOfflineCache(): Promise<Cache> {
@@ -280,21 +306,225 @@ export async function isCompleteCachedAsset(
   return { complete: false, size: 0 }
 }
 
-async function downloadAsset(cache: Cache, bookId: number, assetId: string, signal: AbortSignal, onBytes?: ByteProgressCallback): Promise<number> {
-  // Proactive refresh so a multi-part save longer than the access-token TTL does not 401 mid-way.
-  await getValidToken()
-  const url = audiobookAssetCacheKey(bookId, assetId)
-  const response = await api(url, { signal })
-  if (!response.ok) {
-    throw new OfflineStorageError('network', `Failed to download audio part (${response.status})`)
+async function commitPartialAssetToCache(
+  cache: Cache,
+  requestUrl: string,
+  bookId: number,
+  assetId: string,
+  meta: OfflinePartialMeta,
+): Promise<number> {
+  const size = meta.expectedSize ?? meta.bytesReceived
+  if (size <= 0 || meta.bytesReceived < size) {
+    throw new OfflineStorageError('unknown', 'Cannot commit an incomplete offline download part')
   }
-  return putCachedResponse(cache, url, response, onBytes)
+  const headers = new Headers()
+  if (meta.contentType) headers.set('Content-Type', meta.contentType)
+  if (meta.etag) headers.set('ETag', meta.etag)
+  if (meta.lastModified) headers.set('Last-Modified', meta.lastModified)
+  headers.set('Accept-Ranges', 'bytes')
+  headers.set('Cache-Control', 'private, max-age=31536000, immutable')
+  headers.set('Content-Length', String(size))
+
+  const body = streamPartialAsset(bookId, assetId, meta.nextChunkIndex)
+  try {
+    await cache.put(requestUrl, new Response(body, { status: 200, statusText: 'OK', headers }))
+  } catch (error) {
+    await cache.delete(requestUrl).catch(() => false)
+    throw error
+  }
+  await clearPartialAsset(bookId, assetId)
+  return size
+}
+
+/**
+ * Ingest a full (non-Range) response body into durable chunks so an interrupt mid-stream
+ * still resumes from the last completed chunk after the next Range request.
+ */
+async function ingestFullBodyIntoPartials(
+  bookId: number,
+  assetId: string,
+  response: Response,
+  signal: AbortSignal,
+  onBytes?: ByteProgressCallback,
+): Promise<OfflinePartialMeta> {
+  await clearPartialAsset(bookId, assetId)
+  const lengthHeader = response.headers.get('Content-Length')
+  const expectedSize = lengthHeader != null && Number.isFinite(Number(lengthHeader)) && Number(lengthHeader) > 0 ? Number(lengthHeader) : null
+  const etag = response.headers.get('ETag')
+  const contentType = response.headers.get('Content-Type')
+  const lastModified = response.headers.get('Last-Modified')
+
+  if (!response.body) {
+    const blob = await response.blob()
+    if (signal.aborted) throw new OfflineStorageError('cancelled', 'Download cancelled')
+    const meta = await appendPartialChunk({
+      bookId,
+      assetId,
+      blob,
+      expectedOffset: 0,
+      expectedSize: expectedSize ?? blob.size,
+      etag,
+      contentType,
+      lastModified,
+    })
+    onBytes?.(meta.bytesReceived, meta.expectedSize)
+    return meta
+  }
+
+  const reader = response.body.getReader()
+  let offset = 0
+  let pending = new Uint8Array(0)
+  let meta: OfflinePartialMeta | undefined
+
+  const flush = async (force = false) => {
+    while (pending.byteLength >= downloadChunkSizeBytes || (force && pending.byteLength > 0)) {
+      const take = force ? pending.byteLength : Math.min(downloadChunkSizeBytes, pending.byteLength)
+      if (!force && take < downloadChunkSizeBytes) break
+      const slice = pending.slice(0, take)
+      pending = pending.slice(take)
+      meta = await appendPartialChunk({
+        bookId,
+        assetId,
+        blob: new Blob([slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength)]),
+        expectedOffset: offset,
+        expectedSize,
+        etag,
+        contentType,
+        lastModified,
+      })
+      offset = meta.bytesReceived
+      onBytes?.(offset, meta.expectedSize)
+    }
+  }
+
+  for (;;) {
+    if (signal.aborted) throw new OfflineStorageError('cancelled', 'Download cancelled')
+    const { done, value } = await reader.read()
+    if (done) break
+    if (!value || value.byteLength === 0) continue
+    const merged = new Uint8Array(pending.byteLength + value.byteLength)
+    merged.set(pending, 0)
+    merged.set(value, pending.byteLength)
+    pending = merged
+    await flush(false)
+  }
+  await flush(true)
+
+  if (!meta) {
+    throw new OfflineStorageError('network', 'Server returned an empty audio part')
+  }
+  if (expectedSize != null && meta.bytesReceived !== expectedSize) {
+    // Prefer the counted size when Content-Length was wrong.
+    meta = {
+      ...meta,
+      expectedSize: meta.bytesReceived,
+    }
+  }
+  return meta
+}
+
+async function downloadAssetResumable(
+  cache: Cache,
+  bookId: number,
+  assetId: string,
+  expectedSizeBytes: number | null | undefined,
+  signal: AbortSignal,
+  onBytes?: ByteProgressCallback,
+): Promise<number> {
+  const url = audiobookAssetCacheKey(bookId, assetId)
+  const cached = await isCompleteCachedAsset(cache, url, expectedSizeBytes)
+  if (cached.complete) {
+    onBytes?.(cached.size, cached.size)
+    return cached.size
+  }
+
+  let meta = await getPartialMeta(bookId, assetId)
+  let offset = meta?.bytesReceived ?? 0
+  onBytes?.(offset, meta?.expectedSize ?? expectedSizeBytes ?? null)
+
+  while (true) {
+    if (signal.aborted) throw new OfflineStorageError('cancelled', 'Download cancelled')
+
+    const knownTotal = meta?.expectedSize ?? expectedSizeBytes ?? null
+    if (knownTotal != null && knownTotal > 0 && offset >= knownTotal) {
+      break
+    }
+
+    await getValidToken()
+    const rangeEnd =
+      knownTotal != null && knownTotal > 0 ? Math.min(offset + downloadChunkSizeBytes - 1, knownTotal - 1) : offset + downloadChunkSizeBytes - 1
+    const headers = new Headers({ Range: `bytes=${offset}-${rangeEnd}` })
+    if (meta?.etag) headers.set('If-Range', meta.etag)
+
+    const response = await api(url, { signal, headers })
+
+    if (response.status === 416) {
+      // Already past EOF according to the server; trust durable bytes if they look complete.
+      if (meta && meta.expectedSize != null && meta.bytesReceived >= meta.expectedSize) break
+      await clearPartialAsset(bookId, assetId)
+      meta = undefined
+      offset = 0
+      continue
+    }
+
+    if (response.status === 200) {
+      // Full body (no Range honor, or If-Range mismatch). Restart durable chunks from this stream.
+      meta = await ingestFullBodyIntoPartials(bookId, assetId, response, signal, onBytes)
+      offset = meta.bytesReceived
+      break
+    }
+
+    if (response.status !== 206) {
+      throw new OfflineStorageError('network', `Failed to download audio part (${response.status})`)
+    }
+
+    const contentRange = parseContentRange(response.headers.get('Content-Range'))
+    if (!contentRange || contentRange.start !== offset) {
+      await clearPartialAsset(bookId, assetId)
+      meta = undefined
+      offset = 0
+      continue
+    }
+
+    const blob = await response.blob()
+    if (signal.aborted) throw new OfflineStorageError('cancelled', 'Download cancelled')
+    if (blob.size <= 0) {
+      throw new OfflineStorageError('network', 'Server returned an empty range for an audio part')
+    }
+
+    meta = await appendPartialChunk({
+      bookId,
+      assetId,
+      blob,
+      expectedOffset: offset,
+      expectedSize: contentRange.total ?? expectedSizeBytes ?? meta?.expectedSize ?? null,
+      etag: response.headers.get('ETag') ?? meta?.etag ?? null,
+      contentType: response.headers.get('Content-Type') ?? meta?.contentType ?? null,
+      lastModified: response.headers.get('Last-Modified') ?? meta?.lastModified ?? null,
+    })
+    offset = meta.bytesReceived
+    onBytes?.(offset, meta.expectedSize)
+
+    if (meta.expectedSize != null && offset >= meta.expectedSize) break
+    // Open-ended last chunk: Content-Range end reached total-1.
+    if (contentRange.total != null && contentRange.end >= contentRange.total - 1) break
+  }
+
+  if (!meta) {
+    meta = await getPartialMeta(bookId, assetId)
+  }
+  if (!meta) {
+    throw new OfflineStorageError('unknown', 'Offline download finished without durable chunks')
+  }
+
+  return commitPartialAssetToCache(cache, url, bookId, assetId, meta)
 }
 
 async function downloadAssetWithRetry(
   cache: Cache,
   bookId: number,
   assetId: string,
+  expectedSizeBytes: number | null | undefined,
   signal: AbortSignal,
   onBytes?: ByteProgressCallback,
 ): Promise<number> {
@@ -302,7 +532,7 @@ async function downloadAssetWithRetry(
   for (let attempt = 0; attempt <= TRANSIENT_RETRY_DELAYS_MS.length; attempt++) {
     if (signal.aborted) throw new OfflineStorageError('cancelled', 'Download cancelled')
     try {
-      return await downloadAsset(cache, bookId, assetId, signal, onBytes)
+      return await downloadAssetResumable(cache, bookId, assetId, expectedSizeBytes, signal, onBytes)
     } catch (error) {
       lastError = error
       if (signal.aborted || (error instanceof OfflineStorageError && error.code === 'cancelled')) {
@@ -311,7 +541,7 @@ async function downloadAssetWithRetry(
       if (isQuotaError(error)) throw error
       const canRetry = attempt < TRANSIENT_RETRY_DELAYS_MS.length && isTransientDownloadError(error)
       if (!canRetry) throw error
-      // Drop a corrupt/partial entry for this asset before retrying the same URL.
+      // Keep durable partial chunks. Only drop a corrupt complete Cache entry for this asset.
       await cache.delete(audiobookAssetCacheKey(bookId, assetId)).catch(() => false)
       await sleep(TRANSIENT_RETRY_DELAYS_MS[attempt]!, signal)
     }
@@ -351,7 +581,7 @@ export async function listDeviceReadyOfflineBooks(userId: number): Promise<Offli
 
 export async function getOfflineStorageSummary(userId: number): Promise<OfflineAudiobookStorageSummary> {
   const books = await listOfflineBooks(userId)
-  const readyOrPartial = books.filter((book) => book.status === 'ready' || book.status === 'downloading')
+  const readyOrPartial = books.filter((book) => book.status === 'ready' || book.status === 'downloading' || book.status === 'error')
   return {
     bookCount: readyOrPartial.filter((book) => book.status === 'ready').length,
     bytesUsed: readyOrPartial.reduce((sum, book) => sum + Math.max(0, book.bytesDownloaded), 0),
@@ -366,13 +596,7 @@ export async function hasReadyOfflineCopy(bookId: number, userId?: number | null
 async function clearAllDownloadArtifacts(bookId: number, existing: OfflineAudiobookRecord): Promise<void> {
   const assetIds = existing.manifest.assets.map((asset) => asset.assetId)
   await removeCachedBook(bookId, assetIds)
-}
-
-/** Remove only one asset URL (the part that failed or was interrupted). Completed parts stay cached. */
-async function clearSingleAssetArtifact(bookId: number, assetId: string): Promise<void> {
-  if (typeof caches === 'undefined') return
-  const cache = await openOfflineCache()
-  await cache.delete(audiobookAssetCacheKey(bookId, assetId))
+  await clearAllPartialsForBook(bookId).catch(() => undefined)
 }
 
 export async function cancelOfflineDownload(bookId: number): Promise<void> {
@@ -389,8 +613,10 @@ export async function cancelOfflineDownload(bookId: number): Promise<void> {
   const updated: OfflineAudiobookRecord = {
     ...existing,
     status: 'cancelled',
+    downloadPhase: null,
     progress: 0,
     bytesDownloaded: 0,
+    partialOffsets: {},
     errorMessage: null,
     updatedAt: nowIso(),
   }
@@ -398,6 +624,7 @@ export async function cancelOfflineDownload(bookId: number): Promise<void> {
   emit({
     bookId,
     status: 'cancelled',
+    downloadPhase: null,
     progress: 0,
     bytesDownloaded: 0,
     bytesTotal: updated.bytesTotal,
@@ -411,10 +638,12 @@ export async function removeOfflineAudiobook(bookId: number): Promise<void> {
   const existing = await getOfflineBook(bookId)
   const assetIds = existing?.manifest.assets.map((asset) => asset.assetId) ?? []
   await removeCachedBook(bookId, assetIds)
+  await clearAllPartialsForBook(bookId).catch(() => undefined)
   await deleteOfflineBook(bookId)
   emit({
     bookId,
     status: 'cancelled',
+    downloadPhase: null,
     progress: 0,
     bytesDownloaded: 0,
     bytesTotal: 0,
@@ -428,9 +657,22 @@ export type SaveOfflineInput = {
   passwordProtected: boolean
 }
 
+async function measurePreservedBytes(
+  bookId: number,
+  manifest: AudiobookManifest,
+): Promise<{ bytes: number; partialOffsets: Record<string, number> }> {
+  const completed = await measureCompletedCacheBytes(bookId, manifest)
+  const partial = await measurePartialBytesForBook(bookId).catch(() => ({ total: 0, byAsset: {} as Record<string, number> }))
+  return {
+    bytes: completed + partial.total,
+    partialOffsets: partial.byAsset,
+  }
+}
+
 /**
  * Save an audiobook for offline playback on this device.
- * Stores manifest/metadata in IndexedDB and audio/cover blobs in Cache Storage.
+ * Stores manifest/metadata in IndexedDB, durable mid-file chunks in IndexedDB, and complete
+ * audio/cover blobs in Cache Storage.
  */
 export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<OfflineAudiobookRecord> {
   const { userId, detail, manifest, passwordProtected } = input
@@ -445,7 +687,19 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
   await acquireOfflineSaveWakeLock()
 
   const bytesTotal = manifest.assets.reduce((sum, asset) => sum + (asset.sizeBytes ?? 0), 0)
-  const savedAt = nowIso()
+  const existing = await getOfflineBook(bookId)
+  const preserved =
+    existing && existing.userId === userId && existing.status !== 'ready' && existing.status !== 'cancelled'
+      ? await measurePreservedBytes(bookId, manifest)
+      : { bytes: 0, partialOffsets: {} as Record<string, number> }
+
+  if (existing && (existing.status === 'cancelled' || existing.userId !== userId)) {
+    await clearAllDownloadArtifacts(bookId, existing).catch(() => undefined)
+  }
+
+  const savedAt = existing?.savedAt && existing.userId === userId ? existing.savedAt : nowIso()
+  const initialProgress = bytesTotal > 0 ? Math.min(99, Math.max(0, Math.round((preserved.bytes / Math.max(bytesTotal, preserved.bytes)) * 100))) : 0
+
   let record: OfflineAudiobookRecord = {
     bookId,
     userId,
@@ -459,73 +713,78 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
     manifest,
     card: cardFromDetail(detail, manifest),
     status: 'downloading',
-    progress: 0,
-    bytesTotal,
-    bytesDownloaded: 0,
+    downloadPhase: 'downloading',
+    progress: initialProgress,
+    bytesTotal: Math.max(bytesTotal, preserved.bytes),
+    bytesDownloaded: preserved.bytes,
+    partialOffsets: preserved.partialOffsets,
     errorMessage: null,
     savedAt,
-    updatedAt: savedAt,
+    updatedAt: nowIso(),
   }
 
   await putOfflineBook(record)
   emit({
     bookId,
     status: 'downloading',
-    progress: 0,
-    bytesDownloaded: 0,
-    bytesTotal,
+    downloadPhase: 'downloading',
+    progress: record.progress,
+    bytesDownloaded: record.bytesDownloaded,
+    bytesTotal: record.bytesTotal,
   })
 
   const controller = new AbortController()
   abortControllers.set(bookId, controller)
-  let failedAssetId: string | null = null
 
   try {
     const cache = await openOfflineCache()
-    let bytesDownloaded = 0
-    let effectiveTotal = bytesTotal
+    let bytesDownloaded = preserved.bytes
+    let effectiveTotal = Math.max(bytesTotal, preserved.bytes)
     const assets = manifest.assets
     let lastEmitAt = 0
     let lastEmittedProgress = -1
-    let lastPersistedProgress = 0
+    let lastPersistedProgress = initialProgress
+    let partialOffsets: Record<string, number> = { ...preserved.partialOffsets }
 
     function downloadPercent(downloaded: number, total: number): number {
       if (total > 0) return Math.min(99, Math.max(0, Math.round((downloaded / total) * 100)))
-      if (assets.length === 0) return 0
       return 0
     }
 
-    function emitLive(force = false) {
+    function emitLive(force = false, phase: OfflineDownloadPhase = 'downloading') {
       const progress = downloadPercent(bytesDownloaded, effectiveTotal)
       const now = Date.now()
-      // Emit on whole-percent changes immediately; otherwise throttle chunk spam.
       if (!force && progress === lastEmittedProgress && now - lastEmitAt < PROGRESS_EMIT_MIN_MS) return
       lastEmitAt = now
       lastEmittedProgress = progress
       emit({
         bookId,
         status: 'downloading',
+        downloadPhase: phase,
         progress,
         bytesDownloaded,
         bytesTotal: effectiveTotal,
       })
     }
 
-    async function persistCheckpoint(force = false) {
+    async function persistCheckpoint(force = false, phase: OfflineDownloadPhase = 'downloading') {
       const progress = downloadPercent(bytesDownloaded, effectiveTotal)
-      if (!force && progress < lastPersistedProgress + 5 && bytesDownloaded > 0) return
+      if (!force && progress < lastPersistedProgress + 1 && bytesDownloaded > 0) return
       lastPersistedProgress = progress
       record = {
         ...record,
         status: 'downloading',
+        downloadPhase: phase,
         progress,
         bytesDownloaded,
         bytesTotal: Math.max(effectiveTotal, bytesDownloaded),
+        partialOffsets: { ...partialOffsets },
+        errorMessage: null,
         updatedAt: nowIso(),
       }
       effectiveTotal = record.bytesTotal
       await putOfflineBook(record)
-      emitLive(true)
+      emitLive(true, phase)
     }
 
     for (let index = 0; index < assets.length; index++) {
@@ -536,28 +795,37 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
       const assetUrl = audiobookAssetCacheKey(bookId, asset.assetId)
       const cached = await isCompleteCachedAsset(cache, assetUrl, asset.sizeBytes)
       if (cached.complete) {
-        bytesDownloaded += cached.size
+        delete partialOffsets[asset.assetId]
+        // Recompute completed+partial so progress stays accurate when resuming.
+        const measured = await measurePreservedBytes(bookId, manifest)
+        bytesDownloaded = measured.bytes
+        partialOffsets = measured.partialOffsets
         effectiveTotal = Math.max(effectiveTotal, bytesDownloaded)
         await persistCheckpoint(true)
         continue
       }
 
-      failedAssetId = asset.assetId
-      const baseBytes = bytesDownloaded
-      const partBytes = await downloadAssetWithRetry(cache, bookId, asset.assetId, controller.signal, (loadedInPart, partTotal) => {
-        bytesDownloaded = baseBytes + loadedInPart
+      const partialMeta = await getPartialMeta(bookId, asset.assetId)
+      const baseCompleted = bytesDownloaded - (partialMeta?.bytesReceived ?? partialOffsets[asset.assetId] ?? 0)
+
+      const partBytes = await downloadAssetWithRetry(cache, bookId, asset.assetId, asset.sizeBytes, controller.signal, (loadedInPart, partTotal) => {
+        bytesDownloaded = baseCompleted + loadedInPart
+        partialOffsets[asset.assetId] = loadedInPart
         if (partTotal != null && partTotal > 0) {
           const remainingKnown = assets.slice(index + 1).reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0)
-          effectiveTotal = Math.max(bytesTotal, baseBytes + partTotal + remainingKnown)
+          effectiveTotal = Math.max(bytesTotal, baseCompleted + partTotal + remainingKnown)
         } else if (bytesDownloaded > effectiveTotal) {
           effectiveTotal = bytesDownloaded
         }
         emitLive(false)
+        // Persist often enough that a reload can resume near the last chunk.
+        if (loadedInPart > 0 && loadedInPart % downloadChunkSizeBytes === 0) {
+          void persistCheckpoint(false)
+        }
       })
-      bytesDownloaded = baseBytes + partBytes
+      delete partialOffsets[asset.assetId]
+      bytesDownloaded = baseCompleted + partBytes
       effectiveTotal = Math.max(effectiveTotal, bytesDownloaded)
-      failedAssetId = null
-      // Persist on each part boundary so a reload can resume metadata, without writing every chunk.
       await persistCheckpoint(true)
     }
 
@@ -583,9 +851,11 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
     record = {
       ...record,
       status: 'ready',
+      downloadPhase: null,
       progress: 100,
       bytesDownloaded,
       bytesTotal: Math.max(effectiveTotal, bytesDownloaded),
+      partialOffsets: {},
       errorMessage: null,
       updatedAt: nowIso(),
     }
@@ -593,6 +863,7 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
     emit({
       bookId,
       status: 'ready',
+      downloadPhase: null,
       progress: 100,
       bytesDownloaded: record.bytesDownloaded,
       bytesTotal: record.bytesTotal,
@@ -604,8 +875,10 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
       const cancelled: OfflineAudiobookRecord = {
         ...record,
         status: 'cancelled',
+        downloadPhase: null,
         progress: 0,
         bytesDownloaded: 0,
+        partialOffsets: {},
         errorMessage: null,
         updatedAt: nowIso(),
       }
@@ -613,6 +886,7 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
       emit({
         bookId,
         status: 'cancelled',
+        downloadPhase: null,
         progress: 0,
         bytesDownloaded: 0,
         bytesTotal: cancelled.bytesTotal,
@@ -620,32 +894,46 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
       throw new OfflineStorageError('cancelled', 'Download cancelled')
     }
 
-    // Transient / hard failure: drop only the incomplete current part so retries keep finished ones.
-    if (failedAssetId) {
-      await clearSingleAssetArtifact(bookId, failedAssetId)
-    }
-
+    const preservedOnFail = await measurePreservedBytes(bookId, record.manifest)
     const classified = classifyOfflineDownloadError(error)
-    const preservedBytes = await measureCompletedBytes(bookId, record.manifest)
-    const progress = record.bytesTotal > 0 ? Math.min(99, Math.max(0, Math.round((preservedBytes / record.bytesTotal) * 100))) : 0
+    const progress = record.bytesTotal > 0 ? Math.min(99, Math.max(0, Math.round((preservedOnFail.bytes / record.bytesTotal) * 100))) : 0
+
+    const waitingOffline = typeof navigator !== 'undefined' && navigator.onLine === false
+    const phase: OfflineDownloadPhase =
+      classified.code === 'quota'
+        ? 'failed'
+        : waitingOffline
+          ? 'waiting'
+          : classified.code === 'interrupted' || classified.code === 'network'
+            ? 'paused'
+            : 'failed'
+    const status: OfflineAudiobookStatus = phase === 'failed' ? 'error' : 'downloading'
 
     const failed: OfflineAudiobookRecord = {
       ...record,
-      status: 'error',
+      status,
+      downloadPhase: phase,
       progress,
-      bytesDownloaded: preservedBytes,
+      bytesDownloaded: preservedOnFail.bytes,
+      partialOffsets: preservedOnFail.partialOffsets,
       errorMessage: classified.message,
       updatedAt: nowIso(),
     }
     await putOfflineBook(failed)
     emit({
       bookId,
-      status: 'error',
+      status,
+      downloadPhase: phase,
       progress,
-      bytesDownloaded: preservedBytes,
+      bytesDownloaded: preservedOnFail.bytes,
       bytesTotal: failed.bytesTotal,
       errorMessage: classified.message,
     })
+
+    if (phase === 'failed') {
+      throw new OfflineStorageError(classified.code, classified.message)
+    }
+    // Paused / waiting: keep the promise rejected so callers can toast, but leave durable progress.
     throw new OfflineStorageError(classified.code, classified.message)
   } finally {
     abortControllers.delete(bookId)
@@ -653,7 +941,128 @@ export async function saveAudiobookOffline(input: SaveOfflineInput): Promise<Off
   }
 }
 
-async function measureCompletedBytes(bookId: number, manifest: AudiobookManifest): Promise<number> {
+/**
+ * Resume incomplete offline saves for this user after the page becomes visible/online again,
+ * or after a reload left IndexedDB rows in downloading/paused state with no live controller.
+ */
+export async function resumeIncompleteOfflineDownloads(userId: number): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+
+  const books = await listOfflineBooks(userId)
+  for (const book of books) {
+    if (abortControllers.has(book.bookId)) continue
+    const phase = book.downloadPhase
+    const resumable =
+      book.status === 'downloading' || (book.status === 'error' && (phase === 'paused' || phase === 'waiting' || phase === 'failed' || phase == null))
+    if (!resumable) continue
+    if (book.status === 'error' && phase === 'failed' && book.errorMessage && /storage/i.test(book.errorMessage)) continue
+
+    void resumeOfflineAudiobookFromRecord(book).catch(() => {
+      // Auto-resume failures stay in IndexedDB; the Downloads UI surfaces retry.
+    })
+  }
+}
+
+/** Resume an incomplete offline save using the IndexedDB record (no network manifest fetch). */
+export async function resumeOfflineAudiobookFromRecord(record: OfflineAudiobookRecord): Promise<OfflineAudiobookRecord> {
+  return saveAudiobookOffline({
+    userId: record.userId,
+    detail: detailFromOfflineRecord(record),
+    manifest: record.manifest,
+    passwordProtected: record.passwordProtected,
+  })
+}
+
+function detailFromOfflineRecord(record: OfflineAudiobookRecord): BookDetail {
+  const card = record.card
+  return {
+    id: record.bookId,
+    libraryId: record.libraryId,
+    libraryName: '',
+    status: card.status,
+    folderPath: '',
+    addedAt: card.addedAt,
+    updatedAt: card.updatedAt,
+    title: record.title,
+    subtitle: card.subtitle ?? null,
+    description: null,
+    isbn10: null,
+    isbn13: card.isbn13 ?? null,
+    publisher: card.publisher ?? null,
+    publishedDate: card.publishedDate ?? null,
+    publishedYear: card.publishedYear ?? null,
+    language: card.language ?? null,
+    pageCount: card.pageCount ?? null,
+    seriesName: card.seriesName ?? null,
+    seriesIndex: card.seriesIndex ?? null,
+    rating: card.rating ?? null,
+    personalNote: null,
+    personalNoteUpdatedAt: null,
+    communityRatings: [],
+    coverSource: record.hasCover ? 'extracted' : null,
+    coverMedia: [],
+    covers: { ebook: null, audio: null },
+    coverVersion: record.coverVersion,
+    hardcoverEditionId: null,
+    providerIds: {},
+    authors: record.authors.map((name, index) => ({ id: index + 1, name, sortName: null })),
+    genres: [...(card.genres ?? [])],
+    tags: [...(card.tags ?? [])],
+    files: card.files.map((file) => ({
+      id: file.id,
+      format: file.format,
+      role: file.role,
+      sizeBytes: file.sizeBytes ?? null,
+      absolutePath: '',
+      createdAt: card.addedAt,
+      filename: `${file.id}`,
+      durationSeconds: null,
+    })),
+    lastWrittenAt: null,
+    metadataScore: card.metadataScore ?? null,
+    readStatus: card.readStatus ?? null,
+    audioMetadata: null,
+    readAloudSync: { mode: 'disabled', state: 'unavailable', unavailableReason: 'no_audio_files' },
+    formatPriority: [],
+    comicMetadata: null,
+    customMetadata: [...(card.customMetadata ?? [])],
+    lockedFields: [...(card.lockedFields ?? [])],
+    collections: [],
+    coverAspectRatio: card.coverAspectRatio,
+  } as unknown as BookDetail
+}
+
+export function bindOfflineDownloadAutoResume(getUserId: () => number | null | undefined): () => void {
+  const run = () => {
+    const userId = getUserId()
+    if (userId == null) return
+    void resumeIncompleteOfflineDownloads(userId)
+  }
+
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') run()
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibility)
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', run)
+  }
+  run()
+
+  return () => {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', run)
+    }
+  }
+}
+
+async function measureCompletedCacheBytes(bookId: number, manifest: AudiobookManifest): Promise<number> {
   if (typeof caches === 'undefined') return 0
   try {
     const cache = await openOfflineCache()

@@ -7,6 +7,8 @@ import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { useCommandPalette } from '@/features/command-palette/composables/useCommandPalette'
 import JobsNeedsYouDot from '@/features/jobs/components/JobsNeedsYouDot.vue'
 import { useJobsNeedsYou } from '@/features/jobs/composables/useJobsSummary'
+import OfflineDownloadsTrigger from '@/features/reader/audiobook/offline/OfflineDownloadsTrigger.vue'
+import { useOfflineAudiobooks } from '@/features/reader/audiobook/offline/useOfflineAudiobooks'
 
 /**
  * Phones have no global header. Pages that open with a title row carry the menu and search buttons
@@ -20,6 +22,8 @@ const { openPalette } = useCommandPalette()
 const visible = computed(() => isMobile.value && route.meta.titleRow !== true)
 const needsYou = useJobsNeedsYou()
 const descriptionId = useId()
+const { activeDownloadCount } = useOfflineAudiobooks()
+const showDownloads = computed(() => activeDownloadCount.value > 0)
 
 function handleSearch() {
   openPalette()
@@ -40,6 +44,7 @@ function handleSearch() {
       <JobsNeedsYouDot :description-id="descriptionId" ring="shell" />
     </span>
     <span class="flex-1" aria-hidden="true" />
+    <OfflineDownloadsTrigger v-if="showDownloads" compact />
     <button
       type="button"
       class="grid size-9 place-items-center rounded-md text-foreground transition-colors hover:bg-(--shell-accent-wash)"
