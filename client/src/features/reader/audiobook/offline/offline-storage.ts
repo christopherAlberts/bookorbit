@@ -868,6 +868,19 @@ async function runSaveAudiobookOffline(
   const { generation, controller } = run
   const pendingCheckpoints = new Set<Promise<void>>()
   let wakeLockHeld = false
+  /** Once false, in-flight/queued progress checkpoints must not write IndexedDB. */
+  let acceptingCheckpoints = true
+
+  function isTerminalOfflineStatus(status: OfflineAudiobookStatus): boolean {
+    return status === 'ready' || status === 'cancelled' || status === 'error'
+  }
+
+  async function drainPendingCheckpoints(): Promise<void> {
+    acceptingCheckpoints = false
+    if (pendingCheckpoints.size > 0) {
+      await Promise.allSettled(pendingCheckpoints)
+    }
+  }
 
   try {
     // Best-effort: do not await. A slow permission prompt or denial must not delay the download.
@@ -898,6 +911,19 @@ async function runSaveAudiobookOffline(
       await putOfflineBook(next)
       // Cancel/remove may have landed during the put; treat the write as discarded.
       if (isStale()) return false
+      return true
+    }
+
+    async function writeCheckpointIfCurrent(next: OfflineAudiobookRecord): Promise<boolean> {
+      if (!acceptingCheckpoints || isStale()) return false
+      const existingRow = await getOfflineBook(bookId)
+      if (existingRow && isTerminalOfflineStatus(existingRow.status)) return false
+      if (!acceptingCheckpoints || isStale()) return false
+      await putOfflineBook(next)
+      if (!acceptingCheckpoints || isStale()) return false
+      const after = await getOfflineBook(bookId)
+      // Another writer may have finalized between put and now; never let a checkpoint stick over terminal.
+      if (after && isTerminalOfflineStatus(after.status) && after.status !== next.status) return false
       return true
     }
 
@@ -952,8 +978,8 @@ async function runSaveAudiobookOffline(
       }
 
       async function persistCheckpoint(force = false, phase: OfflineDownloadPhase = 'downloading') {
-        // Skip once aborted/cancelled so a checkpoint cannot revive the row after cancel.
-        if (isStale()) return
+        // Skip once aborted/cancelled/finalized so a checkpoint cannot revive a terminal row.
+        if (!acceptingCheckpoints || isStale()) return
         const progress = downloadPercent(bytesDownloaded, effectiveTotal)
         if (!force && progress < lastPersistedProgress + 1 && bytesDownloaded > 0) return
         lastPersistedProgress = progress
@@ -969,7 +995,9 @@ async function runSaveAudiobookOffline(
           updatedAt: nowIso(),
         }
         effectiveTotal = snapshot.bytesTotal
-        if (!(await writeIfCurrent(snapshot))) return
+        if (!(await writeCheckpointIfCurrent(snapshot))) return
+        // Finalization may have started while we wrote; do not promote a discarded checkpoint into local state.
+        if (!acceptingCheckpoints || isStale()) return
         record = snapshot
         emitLive(true, phase)
       }
@@ -1060,6 +1088,12 @@ async function runSaveAudiobookOffline(
         throw new OfflineStorageError('cancelled', 'Download cancelled')
       }
 
+      // Drain before the terminal ready write so a late checkpoint cannot clobber it.
+      await drainPendingCheckpoints()
+      if (isStale()) {
+        throw new OfflineStorageError('cancelled', 'Download cancelled')
+      }
+
       record = {
         ...record,
         status: 'ready',
@@ -1095,6 +1129,8 @@ async function runSaveAudiobookOffline(
       if (!isCurrentOfflineDownloadGeneration(bookId, generation)) {
         throw new OfflineStorageError('cancelled', 'Download cancelled')
       }
+
+      await drainPendingCheckpoints()
 
       if (controller.signal.aborted || (error instanceof OfflineStorageError && error.code === 'cancelled')) {
         await clearAllDownloadArtifacts(bookId, record)
@@ -1141,10 +1177,8 @@ async function runSaveAudiobookOffline(
       throw new OfflineStorageError(classified.code, classified.message)
     }
   } finally {
-    // Drain fire-and-forget checkpoints before resolving run.done so cancel cannot be overwritten.
-    if (pendingCheckpoints.size > 0) {
-      await Promise.allSettled(pendingCheckpoints)
-    }
+    // Ensure any leftover fire-and-forget checkpoints finish before resolving run.done.
+    await drainPendingCheckpoints()
     endOfflineDownloadRun(bookId, generation)
     if (wakeLockHeld) releaseOfflineSaveWakeLock()
   }
@@ -1189,6 +1223,8 @@ export async function resumeIncompleteOfflineDownloads(userId: number): Promise<
         errorMessage: paused.errorMessage,
       })
       resumeFrom = paused
+      // Another tab/caller may have started the run while we wrote paused.
+      if (isOfflineDownloadRunActive(book.bookId)) continue
     }
 
     markAutoResumeAttempt(book.bookId, false)

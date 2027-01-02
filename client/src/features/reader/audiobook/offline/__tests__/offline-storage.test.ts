@@ -1784,4 +1784,61 @@ describe('offline-storage', () => {
     }
     await Promise.allSettled([p1, p2])
   })
+
+  it('drains pending checkpoints before writing ready so a late checkpoint cannot clobber it', async () => {
+    const file = new Uint8Array([1, 2, 3, 4])
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/content')) return new Response(null, { status: 404 })
+      const range = new Headers(init?.headers).get('Range') ?? ''
+      const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+      const start = Number(match?.[1] ?? 0)
+      const end = Number(match?.[2] ?? 3)
+      return rangeResponse(file.slice(start, end + 1), start, file.byteLength)
+    })
+
+    const order: string[] = []
+    let releaseCheckpoint: (() => void) | undefined
+    let holdingCheckpoint = false
+    let current: Record<string, unknown> | undefined
+
+    db.putOfflineBook.mockImplementation(async (record) => {
+      const row = record as { status: string; progress: number }
+      if (row.status === 'downloading' && row.progress > 0 && row.progress < 100 && !holdingCheckpoint) {
+        holdingCheckpoint = true
+        order.push('checkpoint-start')
+        await new Promise<void>((resolve) => {
+          releaseCheckpoint = resolve
+        })
+        order.push('checkpoint-end')
+      }
+      if (row.status === 'ready') order.push('ready')
+      if (row.status === 'error') order.push('error')
+      current = { ...(record as object) }
+    })
+    db.getOfflineBook.mockImplementation(async () => current)
+
+    const single = manifest()
+    single.assets = [{ assetId: 'a1', fileId: 1, sequence: 0, format: 'mp3', durationMs: 1000, sizeBytes: 4, etag: 'e1' }]
+    single.book.hasCover = false
+    const book = detail()
+    book.coverSource = null
+
+    const { saveAudiobookOffline, __setOfflineDownloadChunkSizeForTests } = await import('../offline-storage')
+    __setOfflineDownloadChunkSizeForTests(2)
+    const pending = saveAudiobookOffline({
+      userId: 7,
+      detail: book,
+      manifest: single,
+      passwordProtected: false,
+    })
+
+    await vi.waitFor(() => expect(order).toContain('checkpoint-start'))
+    expect(order).not.toContain('ready')
+    releaseCheckpoint?.()
+    const record = await pending
+    expect(record.status).toBe('ready')
+    expect(current?.status).toBe('ready')
+    expect(order.indexOf('checkpoint-end')).toBeGreaterThanOrEqual(0)
+    expect(order.indexOf('ready')).toBeGreaterThan(order.indexOf('checkpoint-end'))
+  })
 })
