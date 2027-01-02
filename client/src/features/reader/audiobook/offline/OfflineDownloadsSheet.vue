@@ -177,7 +177,7 @@ function handleOpenBookClick(event: Event) {
                     @click="handleOpenBookClick"
                   >
                     <img v-if="coverSrc(record)" :src="coverSrc(record)!" alt="" class="size-full object-cover" loading="lazy" />
-                    <HardDrive v-else class="m-auto size-5 text-muted-foreground/50" aria-hidden="true" />
+                    <HardDrive v-else class="m-auto size-5 text-muted-foreground" aria-hidden="true" />
                   </button>
                   <div class="min-w-0 flex-1">
                     <div class="flex items-start gap-2">
@@ -246,7 +246,7 @@ function handleOpenBookClick(event: Event) {
                     @click="handleOpenBookClick"
                   >
                     <img v-if="coverSrc(record)" :src="coverSrc(record)!" alt="" class="size-full object-cover" loading="lazy" />
-                    <HardDrive v-else class="m-auto size-5 text-muted-foreground/50" aria-hidden="true" />
+                    <HardDrive v-else class="m-auto size-5 text-muted-foreground" aria-hidden="true" />
                   </button>
                   <div class="min-w-0 flex-1">
                     <div class="flex items-start gap-2">
