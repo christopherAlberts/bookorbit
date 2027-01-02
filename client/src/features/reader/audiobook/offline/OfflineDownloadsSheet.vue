@@ -190,7 +190,12 @@ function handleOpenBookClick(event: Event) {
                       </div>
                       <div class="flex shrink-0 items-center gap-1">
                         <Button
-                          v-if="record.downloadPhase === 'failed' || record.status === 'error' || record.downloadPhase === 'paused'"
+                          v-if="
+                            record.downloadPhase === 'failed' ||
+                            record.status === 'error' ||
+                            record.downloadPhase === 'paused' ||
+                            record.downloadPhase === 'waiting'
+                          "
                           variant="ghost"
                           size="icon"
                           class="size-8"

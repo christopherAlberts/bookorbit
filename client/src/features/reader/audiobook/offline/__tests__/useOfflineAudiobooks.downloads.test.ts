@@ -121,6 +121,36 @@ describe('useOfflineAudiobooks downloads state', () => {
     wrapper.unmount()
   })
 
+  it('surfaces orphaned downloading rows as paused so Retry is available', async () => {
+    recordsRef.value = [
+      {
+        bookId: 9,
+        status: 'downloading',
+        downloadPhase: 'downloading',
+        progress: 40,
+        bytesDownloaded: 40,
+        bytesTotal: 100,
+        passwordProtected: false,
+      },
+    ]
+    const storage = await import('../offline-storage')
+    vi.mocked(storage.isOfflineDownloadActive).mockReturnValue(false)
+
+    const { useOfflineAudiobooks } = await import('../useOfflineAudiobooks')
+    const Host = defineComponent({
+      setup() {
+        return useOfflineAudiobooks()
+      },
+      template: '<div />',
+    })
+    const wrapper = mount(Host)
+    await nextTick()
+    await vi.waitFor(() => expect(wrapper.vm.inProgressDownloads.length).toBe(1))
+    expect(wrapper.vm.inProgressDownloads[0]?.downloadPhase).toBe('paused')
+    expect(wrapper.vm.isDownloading(9)).toBe(true)
+    wrapper.unmount()
+  })
+
   it('hides password-protected offline books from Downloads until the private library is unlocked', async () => {
     const { useOfflineAudiobooks } = await import('../useOfflineAudiobooks')
     const Host = defineComponent({

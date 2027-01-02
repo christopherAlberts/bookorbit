@@ -29,9 +29,15 @@ let autoResumeUnbind: (() => void) | null = null
 let subscriberCount = 0
 
 function derivePhase(record: OfflineAudiobookRecord): OfflineDownloadPhase | null {
-  if (record.downloadPhase) return record.downloadPhase
+  const stored = record.downloadPhase
+  const active = isOfflineDownloadActive(record.bookId)
+  // A 'downloading'/'queued' row with no live run in this tab is leftover from a kill/reload.
+  if ((stored === 'downloading' || stored === 'queued') && !active) {
+    return stored === 'queued' ? 'queued' : 'paused'
+  }
+  if (stored) return stored
   if (record.status === 'downloading' || record.status === 'pending') {
-    return isOfflineDownloadActive(record.bookId) ? 'downloading' : 'paused'
+    return active ? 'downloading' : 'paused'
   }
   if (record.status === 'error') return 'failed'
   return null
